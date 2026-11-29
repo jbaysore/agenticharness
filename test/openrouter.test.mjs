@@ -260,6 +260,8 @@ test("every dispatch fixes the approved model and zero-price limits and exposes 
   assert.equal(body.model, ID);
   assert.equal(body.models, undefined);
   assert.equal(body.plugins, undefined);
+  // Free hosts don't advertise it; with require_parameters it routes nowhere.
+  assert.equal(body.parallel_tool_calls, undefined);
   assert.deepEqual(body.provider, {
     require_parameters: true,
     max_price: { prompt: 0, completion: 0, request: 0, image: 0 },

@@ -334,7 +334,8 @@ export class OpenRouter extends EventEmitter {
           stream: true,
           stream_options: { include_usage: true },
           max_tokens: maxTokens,
-          parallel_tool_calls: false,
+          // No parallel_tool_calls: free hosts don't list it, so with
+          // require_parameters every request would 404. Calls still run in order.
           provider: {
             require_parameters: true,
             max_price: { prompt: 0, completion: 0, request: 0, image: 0 },
@@ -347,7 +348,7 @@ export class OpenRouter extends EventEmitter {
           401: "OpenRouter rejected the API key. Replace it in Connections & usage.",
           402: "OpenRouter rejected this request at its credit boundary. Paid usage remains disabled.",
           429: "OpenRouter's free-model usage limit has been reached. Wait before retrying.",
-          404: "This approved OpenRouter model is currently unavailable.",
+          404: "No free OpenRouter host is currently serving this model with tool calling. Try another approved model.",
         };
         throw new Error(
           errors[response.status] ??
