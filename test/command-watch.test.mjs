@@ -5,6 +5,7 @@ import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { readCommandResult, readProgress } from "../src/core/command-watch.mjs";
 import {
@@ -31,15 +32,33 @@ test("process identity matches this process and a reused id is not killed", asyn
   assert.deepEqual(kills, []);
 });
 
-const until = async (read, accept, timeout = 12_000) => {
+const until = async (read, accept, timeout = 30_000) => {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     const value = await read();
     if (accept(value)) return value;
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await delay(50);
   }
   assert.fail("Timed out waiting for the test command runner");
 };
+
+// Keep the fixture alive until the test observes the expected runner state.
+// The deadline also lets the fixture exit if the test process is terminated.
+const releaseFile = "release-fixture";
+const afterRelease = (script) => `
+  const deadline = Date.now() + 60_000;
+  const poll = setInterval(() => {
+    if (require("node:fs").existsSync("${releaseFile}")) {
+      clearInterval(poll);
+      ${script}
+    } else if (Date.now() >= deadline) {
+      clearInterval(poll);
+      console.error("Timed out waiting for fixture release");
+      process.exitCode = 1;
+    }
+  }, 50);
+`;
+
 async function runnerFixture(script, { missingCwd = false } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "harness-runner-test-"));
   // Encode the fixture script as data rather than interpolate JS into a shell.
@@ -63,11 +82,18 @@ async function runnerFixture(script, { missingCwd = false } = {}) {
     { windowsHide: true, stdio: "ignore" },
   );
   const exited = once(child, "exit");
+  const release = () => writeFile(join(dir, releaseFile), "");
   return {
     dir,
     watch: { statusDir: dir },
+    release,
     async close() {
-      if (child.exitCode === null) child.kill();
+      await release();
+      const finished = await Promise.race([
+        exited.then(() => true),
+        delay(5000, false, { ref: false }),
+      ]);
+      if (!finished) child.kill();
       await exited;
       await rm(dir, { recursive: true, force: true });
     },
@@ -76,19 +102,18 @@ async function runnerFixture(script, { missingCwd = false } = {}) {
 
 test("the real runner publishes bounded output before exit and preserves the final code and capture", async () => {
   const f = await runnerFixture(
-    "process.stdout.write('HEAD'+'x'.repeat(250000)+'TAIL');setTimeout(()=>{process.stderr.write('END');process.exit(7)},3500)",
+    `process.stdout.write("HEAD" + "x".repeat(250000) + "TAIL");
+     ${afterRelease('process.stderr.write("END"); process.exitCode = 7;')}`,
   );
   try {
     const live = await until(
       () => readCommandResult(f.watch),
-      (r) => !r.done && r.output?.endsWith("TAIL"),
+      (r) => r.done || r.output?.endsWith("TAIL"),
     );
+    assert.equal(live.done, false, "the runner exited before publishing live output");
     assert.ok(live.output.length <= 8000);
-    assert.ok(
-      live.output.endsWith("TAIL"),
-      JSON.stringify({ end: live.output.slice(-120), bytes: live.outputBytes }),
-    );
     assert.ok(live.lastOutputAt <= live.heartbeatAt);
+    await f.release();
     const result = await until(
       () => readCommandResult(f.watch),
       (r) => r.done,
@@ -117,8 +142,8 @@ test("a shell spawn failure produces a durable failed result", async () => {
 });
 
 test("a shell exit is reported even while a descendant holds inherited output pipes", async () => {
-  const marker = `descendant-${Date.now()}.done`;
-  const descendant = `setTimeout(()=>{require('node:fs').writeFileSync('${marker}','done');process.exit(0)},6000)`;
+  const marker = "descendant.done";
+  const descendant = afterRelease(`require("node:fs").writeFileSync("${marker}", "done");`);
   const script = `const child=require('node:child_process').spawn(process.execPath,['-e',${JSON.stringify(descendant)}],{stdio:'inherit',windowsHide:true,detached:true});child.on('spawn',()=>setTimeout(()=>process.exit(0),100))`;
   const f = await runnerFixture(script);
   try {
@@ -129,9 +154,9 @@ test("a shell exit is reported even while a descendant holds inherited output pi
     assert.equal(result.exitCode, 0);
     await assert.rejects(readFile(join(f.dir, marker)), { code: "ENOENT" });
   } finally {
-    // The descendant has a fixed six-second lifetime; observe its completion
-    // before removing its directory or ending this test.
+    // Release the descendant only after observing the shell's result.
     try {
+      await f.release();
       await until(
         () => readFile(join(f.dir, marker)).catch(() => null),
         Boolean,
