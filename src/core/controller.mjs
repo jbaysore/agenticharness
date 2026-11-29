@@ -109,7 +109,7 @@ function clearOwnerPauseAttempt(active) {
   active.ownerPause = null;
 }
 import { isWatchTool, WATCH_INSTRUCTIONS } from "./watch-tools.mjs";
-import { isUsageExhausted } from "../security/billing.mjs";
+import { isUsageExhausted, supportsUsageResetResume } from "../security/billing.mjs";
 import { usageWindows } from "../ui/status.mjs";
 import {
   createWorktree,
@@ -153,6 +153,7 @@ export class Controller extends EventEmitter {
     this.bridgeUrl = bridgeUrl;
     this.openrouter = openrouter;
     this.providers = [];
+    this.usageStopObservedAt = new Map();
     this.active = new Map();
     this.pauseChecks = new Map();
     this.pauseRunners = { codex: pauseCodexGoal, claude: pauseClaudeGoal };
@@ -261,8 +262,8 @@ export class Controller extends EventEmitter {
       this.providers = [...this.providers.filter((p) => p.id !== id), ...(off ? [] : [provider])]
         .sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
       this.event(null, null, "providers", { providers: this.providers });
-      this.scheduleProviderRefresh();
       this.resumeUsageWaits();
+      this.scheduleProviderRefresh();
       return this.providers;
     }).finally(() => this.providerRefreshes.delete(id));
     this.providerRefreshes.set(id, task);
@@ -278,24 +279,34 @@ export class Controller extends EventEmitter {
   // backoff deadline even while idle, and re-read quota windows after reset.
   scheduleProviderRefresh(now = Date.now()) {
     clearTimeout(this.providerTimer);
+    if (this.closing) return;
     const resets = [],
       retries = [];
+    const waitingProviders = new Set(
+      this.store.usageResumes()
+        .map((chat) => chat.usage_stopped_provider ?? chat.provider)
+        .filter(supportsUsageResetResume),
+    );
     let overdue = false;
     for (const p of this.providers) {
+      const waiting = waitingProviders.delete(p.id);
+      const retryAt = Date.parse(p.usage?.nextCheckAt);
+      const backingOff = p.usage?.lookupProblem && retryAt > now;
       if (p.usage?.lookupProblem) {
-        const retryAt = Date.parse(p.usage.nextCheckAt);
         if (Number.isFinite(retryAt))
           retries.push(Math.max(1000, retryAt - now));
       }
       const windows = usageWindows(p);
+      const hasFutureReset = windows.some((w) => w.remaining === 0 && w.resetsAt > now);
+      if (waiting && !hasFutureReset && !backingOff) overdue = true;
       // Out of usage with no reset still ahead: ask again soon.
       if (
         isUsageExhausted(p.blockReason) &&
-        !windows.some((w) => w.resetsAt > now)
+        !hasFutureReset && !backingOff
       )
         overdue = true;
       for (const w of windows) {
-        if (w.remaining === 0 && !(w.resetsAt > now)) overdue = true;
+        if (w.remaining === 0 && !(w.resetsAt > now) && !backingOff) overdue = true;
         if (w.resetsAt) resets.push(w.resetsAt);
       }
     }
@@ -303,7 +314,7 @@ export class Controller extends EventEmitter {
       delay = Math.min(
         ...retries,
         Number.isFinite(next) ? next - now + 5000 : Infinity,
-        overdue ? 60000 : Infinity,
+        overdue || waitingProviders.size ? 60000 : Infinity,
       );
     if (!Number.isFinite(delay)) return;
     this.providerTimer = setTimeout(
@@ -516,7 +527,7 @@ export class Controller extends EventEmitter {
       throw new Error("Enter a message or attach a file");
     const selected = this.providers.find((p) => p.id === provider);
     if (!selected) throw new Error("Refresh provider connections first");
-    if (resumeAfterUsageReset && isUsageExhausted(selected.blockReason))
+    if (resumeAfterUsageReset && !this.usageResetConfirmed(chat, selected))
       throw new Error("Usage has not reset yet.");
     if (selected.blockReason) throw new Error(selected.blockReason);
     const selectedModel = selected.models.find((m) => m.id === model);
@@ -576,7 +587,6 @@ export class Controller extends EventEmitter {
     const { chat, chatId } = prepared;
     if (this.active.has(chatId))
       throw new Error("This chat already has active work");
-    if (prepared.resumeAfterUsageReset) this.store.clearUsageResume(chatId);
     const run = this.store.createRun({
       conversationId: chatId,
       actionId: prepared.actionId,
@@ -592,6 +602,7 @@ export class Controller extends EventEmitter {
         : prepared.moveOrigin ? "chat-move" : null,
       attachments: prepared.files.map(attachmentInfo),
     });
+    if (prepared.resumeAfterUsageReset) this.store.clearUsageResume(chatId);
     const abort = new AbortController();
     this.active.set(chatId, {
       run,
@@ -815,22 +826,37 @@ export class Controller extends EventEmitter {
     return this.store.updateConversation(chatId, { mode });
   }
   armUsageResume(chatId) {
+    const stopped = this.store.conversation(chatId);
+    if (stopped?.usage_stopped_at && !supportsUsageResetResume(stopped.usage_stopped_provider ?? stopped.provider))
+      throw new Error("This provider cannot verify when usage resets. Continue manually once usage is available.");
     const chat = this.store.armUsageResume(chatId);
     this.event(chatId, null, "chat", chat);
-    this.resumeUsageWaits();
-    return this.store.conversation(chatId);
+    this.scheduleProviderRefresh();
+    return chat;
   }
   cancelUsageResume(chatId) {
     const chat = this.store.conversation(chatId);
     if (!chat) throw new Error("Conversation not found");
     const next = this.store.clearUsageResume(chatId);
     this.event(chatId, null, "chat", next);
+    this.scheduleProviderRefresh();
     return next;
   }
-  // A fresh provider reading starts at most one armed chat for that provider.
-  // The clock and an assumed reset date do not count: the block reason has to
-  // be gone. A second refresh uses the same action id, so it cannot duplicate.
+  usageResetConfirmed(chat, provider) {
+    // A lookup already in flight when the wait was armed may return old quota.
+    return supportsUsageResetResume(provider?.id) &&
+      provider.connected && !provider.blockReason &&
+      provider.usage?.authoritative === true &&
+      provider.usage.readingStartedAt > Math.max(
+        Date.parse(chat.usage_stopped_at),
+        Date.parse(chat.usage_resume_at),
+        this.usageStopObservedAt.get(provider.id) ?? 0,
+      );
+  }
+  // Start at most one armed chat per provider at a time. Each wait has a
+  // stable action ID so another refresh cannot duplicate its continuation.
   resumeUsageWaits() {
+    if (this.closing) return;
     if (this.usageResumeActive) {
       this.usageResumeAgain = true;
       return;
@@ -854,6 +880,10 @@ export class Controller extends EventEmitter {
     }
     for (const chat of waiting) {
       const providerId = chat.usage_stopped_provider ?? chat.provider;
+      if (!supportsUsageResetResume(providerId)) {
+        this.failUsageResume(chat.id, "This provider cannot verify when usage resets. Continue manually once usage is available.");
+        continue;
+      }
       if (
         [...this.active.values()].some((entry) => entry.run.provider === providerId) ||
         this.active.has(chat.id) ||
@@ -862,7 +892,7 @@ export class Controller extends EventEmitter {
       )
         continue;
       const provider = this.providers.find((item) => item.id === providerId);
-      if (!provider?.connected || provider.blockReason) continue;
+      if (!this.usageResetConfirmed(chat, provider)) continue;
       const stopped = this.store.run(chat.usage_stopped_run_id);
       if (!stopped?.model || !chat.usage_resume_action) {
         this.failUsageResume(chat.id, "The stopped turn has no model to resume");
@@ -2287,6 +2317,8 @@ export class Controller extends EventEmitter {
       status = "failed";
       error = usageStopReason;
       this.store.setUsageStop(chat.id, usageStopReason, run.id);
+      this.usageStopObservedAt.set(run.provider, Date.now());
+      this.scheduleProviderRefresh();
     }
     if (active?.watchYield && !parked) {
       this.watchers.invalidate(chat.id, "The turn did not confirm suspension. CI will only notify.");
@@ -2826,6 +2858,7 @@ export class Controller extends EventEmitter {
     return { requested: !!active };
   }
   async close() {
+    this.closing = true;
     clearTimeout(this.providerTimer);
     await this.watchers.close();
     this.openrouter?.off("change", this.openrouterChanged);

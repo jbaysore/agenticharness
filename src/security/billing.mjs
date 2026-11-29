@@ -7,6 +7,10 @@ export function isUsageExhausted(reason) {
   );
 }
 
+export function supportsUsageResetResume(provider) {
+  return provider === "codex" || provider === "claude";
+}
+
 export function checkCodexBilling(account, usage) {
   if (account?.type !== "chatgpt")
     return "Sign in to Codex with ChatGPT. API and gateway billing are disabled.";

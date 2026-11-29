@@ -153,6 +153,7 @@ export async function inspectCodex(cwd, { dataDir } = {}) {
   const rpc = await openCodex(cwd, { dataDir, purpose: "connection-check" });
   try {
     const { account } = await rpc.call("account/read");
+    const readingStartedAt = Date.now();
     const usage = await rpc.call("account/rateLimits/read");
     const { config } = await rpc.call("config/read", { includeLayers: false });
     let models = [],
@@ -173,7 +174,7 @@ export async function inspectCodex(cwd, { dataDir } = {}) {
       plan: account?.planType ?? "Unavailable",
       connected: account?.type === "chatgpt",
       blockReason: checkCodexBilling(account, usage) || checkCodexRoute(config),
-      usage: publicCodexUsage(usage),
+      usage: { ...publicCodexUsage(usage), readingStartedAt },
       models: models.map((m) => ({
         id: m.model,
         name: m.displayName,

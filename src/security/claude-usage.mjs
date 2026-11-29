@@ -119,6 +119,7 @@ export function createClaudeUsageMonitor(
       if (pending) return pending;
       if (current && clock() < nextReadAt) return current;
       const startedGeneration = generation;
+      const readingStartedAt = clock();
       const task = Promise.resolve()
         .then(async () => {
           let reading = null,
@@ -148,6 +149,7 @@ export function createClaudeUsageMonitor(
             ...result,
             usage: {
               ...result.usage,
+              readingStartedAt,
               lastAttemptAt: new Date(checkedAt).toISOString(),
               nextCheckAt: new Date(nextReadAt).toISOString(),
               lookupProblem: failed ? lookupFailure(error, problem) : null,

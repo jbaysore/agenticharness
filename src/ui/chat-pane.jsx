@@ -16,6 +16,7 @@ import { ClaudeSignIn } from "./claude-sign-in.jsx";
 import { DirectoryPicker } from "./directory-picker.jsx";
 import { ContextBar } from "./context-bar.jsx";
 import { SkillSlash } from "./skills-modal.jsx";
+import { supportsUsageResetResume } from "../security/billing.mjs";
 import {
   DELIVERY_COMMANDS,
   MODE_COMMANDS,
@@ -1107,7 +1108,7 @@ export function ChatPane({
                 >
                   {resumeBusy ? "Cancelling…" : "Cancel resume"}
                 </button>
-              ) : (
+              ) : supportsUsageResetResume(chat.usage_stopped_provider ?? chat.provider) && (
                 <button
                   type="button"
                   className="notice-action"

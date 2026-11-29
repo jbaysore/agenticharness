@@ -51,8 +51,11 @@ test("concurrent callers share one lookup and cached reads retain the actual con
   const second = f.usageForAccount({ ...auth }).read(fetchUsage);
   await Promise.resolve();
   assert.equal(reads, 1);
+  f.advance(500);
   release(reading());
   const confirmed = await first;
+  assert.equal(confirmed.usage.readingStartedAt, Date.parse("2026-10-22T13:00:00Z"));
+  assert.equal(confirmed.usage.lastConfirmedAt, "2026-10-22T13:00:00.500Z");
   assert.deepEqual(await second, confirmed);
   f.advance(59_999);
   assert.deepEqual(await f.usageForAccount(auth).read(fetchUsage), confirmed);
@@ -63,7 +66,8 @@ test("concurrent callers share one lookup and cached reads retain the actual con
     return reading(27);
   });
   assert.equal(reads, 2);
-  assert.equal(next.usage.lastConfirmedAt, "2026-10-22T13:01:00.000Z");
+  assert.equal(next.usage.readingStartedAt, Date.parse("2026-10-22T13:01:00.500Z"));
+  assert.equal(next.usage.lastConfirmedAt, "2026-10-22T13:01:00.500Z");
   assert.equal(next.usage.windows[0].usedPercent, 27);
 });
 

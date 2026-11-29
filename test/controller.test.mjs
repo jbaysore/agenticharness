@@ -1679,9 +1679,13 @@ test("a usage reset resume continues the same model once a reading is clear", as
     return { status: "completed" };
   };
   try {
+    controller.providers[0].blockReason = null;
+    controller.providers[0].usage = { authoritative: true, readingStartedAt: Date.now() - 1000 };
     controller.armUsageResume(first.id);
     controller.armUsageResume(second.id);
     assert.equal(controller.active.size, 0);
+    controller.resumeUsageWaits();
+    assert.equal(controller.active.size, 0, "a cached available reading is insufficient");
     assert.throws(
       () => controller.prepareSend(first.id, {
         actionId: "usage-reset-still-exhausted",
@@ -1701,7 +1705,11 @@ test("a usage reset resume continues the same model once a reading is clear", as
       /provider that ran out/,
     );
     const action = store.conversation(first.id).usage_resume_action;
-    controller.providers[0].blockReason = null;
+    const readingStartedAt = Date.parse(store.conversation(second.id).usage_resume_at) + 1;
+    controller.providers[0].usage = { authoritative: false, readingStartedAt };
+    controller.resumeUsageWaits();
+    assert.equal(controller.active.size, 0, "an unverified reading is insufficient");
+    controller.providers[0].usage = { authoritative: true, readingStartedAt };
     const running = new Promise((resolve) => { entered = resolve; });
     controller.resumeUsageWaits();
     assert.equal(controller.active.get(first.id)?.run.model, "m");
@@ -1724,11 +1732,75 @@ test("a usage reset resume continues the same model once a reading is clear", as
     store.db.prepare(
       "UPDATE conversations SET usage_resume_at=?, usage_resume_action=?, usage_resume_error=NULL WHERE id=?",
     ).run(new Date().toISOString(), action, first.id);
+    controller.providers[0].usage.readingStartedAt = Date.now() + 1;
     controller.resumeUsageWaits();
     assert.equal(seen.length, 2);
     assert.equal(store.conversation(first.id).usage_resume_at, null);
+
+    const cancelled = stopped("cancelled");
+    controller.armUsageResume(cancelled.id);
+    controller.cancelUsageResume(cancelled.id);
+    controller.providers[0].usage.readingStartedAt = Date.now() + 1;
+    controller.resumeUsageWaits();
+    assert.equal(controller.active.size, 0, "a pending reading cannot revive a cancelled wait");
+    assert.equal(seen.length, 2);
   } finally {
     release?.();
+    await controller.close();
+    store.close();
+  }
+});
+
+test("an armed usage wait survives host restart and a second quota rejection creates a new stop", async (t) => {
+  const store = new Store(":memory:");
+  const initial = new Controller(store, {});
+  const controller = new Controller(store, {});
+  const reason = "Included Codex quota is exhausted.";
+  const chat = store.createConversation({
+    projectId: store.addProject("restart-resume", process.cwd()).id,
+    provider: "codex",
+    model: "m",
+  });
+  const run = store.createRun({
+    conversationId: chat.id,
+    actionId: "restart-usage-stop-run",
+    provider: "codex",
+    model: "m",
+    text: "Keep going",
+  });
+  store.setRun(run.id, "failed", null, reason);
+  store.setUsageStop(chat.id, reason, run.id);
+  const armed = initial.armUsageResume(chat.id);
+  await initial.close();
+
+  let checks = 0;
+  controller.refreshProviders = async () => {
+    checks++;
+    controller.providers = [{
+      id: "codex",
+      connected: true,
+      models: [{ id: "m", efforts: [] }],
+      usage: { authoritative: true, readingStartedAt: Date.parse(armed.usage_resume_at) + 1 },
+    }];
+    controller.resumeUsageWaits();
+  };
+  controller.runners.codex = async () => { throw new Error(reason); };
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    controller.scheduleProviderRefresh();
+    t.mock.timers.tick(59_999);
+    assert.equal(checks, 0);
+    t.mock.timers.tick(1);
+    assert.equal(checks, 1);
+    const resumed = controller.active.get(chat.id);
+    assert.equal(resumed.run.action_id, armed.usage_resume_action);
+    await resumed.task;
+    const stopped = store.conversation(chat.id);
+    assert.equal(stopped.usage_stopped_run_id, resumed.run.id);
+    assert.equal(stopped.usage_resume_at, null);
+    controller.resumeUsageWaits();
+    assert.equal(controller.active.size, 0);
+  } finally {
     await controller.close();
     store.close();
   }
@@ -1794,6 +1866,8 @@ test("cancelling a usage resume leaves the stopped chat unchanged", async () => 
     store.setUsageStop(chat.id, reason, run.id);
     controller.providers[0].models[0].disabled = true;
     controller.armUsageResume(chat.id);
+    controller.providers[0].usage = { authoritative: true, readingStartedAt: Date.now() + 1 };
+    controller.resumeUsageWaits();
     assert.equal(store.conversation(chat.id).usage_resume_at, null);
     assert.match(store.conversation(chat.id).usage_resume_error, /available model/);
     assert.equal(starts, 1);
@@ -1859,6 +1933,7 @@ test("a Goal resumes its saved objective on the same provider after usage resets
     controller.armUsageResume(chat.id);
     assert.equal(controller.active.size, 0);
     controller.providers[0].blockReason = null;
+    controller.providers[0].usage = { authoritative: true, readingStartedAt: Date.now() + 1 };
     controller.resumeUsageWaits();
     await controller.active.get(chat.id).task;
     assert.equal(seen.resumeGoal, true);
