@@ -214,6 +214,29 @@ try {
   await page.getByLabel("Close Command Prompt 1").click();
   await expect(page.getByRole("tab")).toHaveCount(1);
   expect(app.terminals.list()).toHaveLength(1);
+  // A Git Bash tab is a login shell that stays in the project folder.
+  await page.getByRole("button", { name: "New tab", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Git Bash" }).click();
+  await expect(page.getByRole("tab", { selected: true })).toHaveText(
+    "Git Bash 1",
+  );
+  await page.locator(".xterm-helper-textarea").fill("echo BASH_OK; pwd -W");
+  await page.locator(".xterm-helper-textarea").press("Enter");
+  const bashOutput = () =>
+    (app.terminals.list().find((t) => t.shell === "bash")?.output ?? "")
+      .replace(/\x1b\[[0-9;?]*[A-Za-z]|\r?\n|\r/g, "")
+      .toLowerCase();
+  await expect
+    .poll(() => (bashOutput().match(/bash_ok/g) ?? []).length, {
+      timeout: 15000,
+    })
+    .toBeGreaterThanOrEqual(2);
+  await expect
+    .poll(bashOutput, { timeout: 15000 })
+    .toContain(dir.replaceAll("\\", "/").toLowerCase());
+  await page.getByLabel("Close Git Bash 1").click();
+  await expect(page.getByRole("tab")).toHaveCount(1);
+  expect(app.terminals.list()).toHaveLength(1);
   // The sidebar menu starts a Command Prompt window of its own.
   await page.getByLabel("Choose a shell for a new terminal").click();
   await page.getByRole("menuitem", { name: "Command Prompt" }).click();
@@ -312,7 +335,7 @@ try {
   ).toHaveAttribute("aria-expanded", "false");
   expect(errors).toEqual([]);
   console.log(
-    `Terminal pane checks passed: real PowerShell/Command Prompt, native clipboard shortcuts and buttons, Ctrl+C interrupt, click to place the cursor, ordered typing (${typingLatency} ms for a 25-character command, no per-key HTTP), splits, tabs, reload and cleanup.`,
+    `Terminal pane checks passed: real PowerShell/Command Prompt/Git Bash, native clipboard shortcuts and buttons, Ctrl+C interrupt, click to place the cursor, ordered typing (${typingLatency} ms for a 25-character command, no per-key HTTP), splits, tabs, reload and cleanup.`,
   );
 } finally {
   await browser.close();

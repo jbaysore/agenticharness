@@ -2,6 +2,7 @@ import * as pty from "node-pty";
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { subscriptionEnvironment } from "../security/environment.mjs";
+import { commandShell } from "./command-shells.mjs";
 
 // Every process's parent, from the operating system's process table.
 export function processParents() {
@@ -38,6 +39,8 @@ export function processParents() {
 export const SHELLS = {
   powershell: { label: "PowerShell", command: "powershell.exe" },
   cmd: { label: "Command Prompt", command: "cmd.exe" },
+  // Found the way agents' Git Bash is, so a missing install reports the same.
+  bash: { label: "Git Bash", command: () => commandShell("bash").command },
 };
 const MAX_SESSIONS = 16;
 // A group is one terminal window; its sessions are that window's tabs.
@@ -126,7 +129,7 @@ export class Terminals {
   }
   create(project, { shell = "powershell", groupId } = {}) {
     if (!Object.hasOwn(SHELLS, shell)) throw new Error("Unknown shell");
-    if (process.platform !== "win32" && shell !== "powershell")
+    if (process.platform !== "win32" && shell === "cmd")
       throw new Error("Command Prompt is only available on Windows.");
     if (this.sessions.size >= MAX_SESSIONS)
       throw new Error(
@@ -148,17 +151,25 @@ export class Terminals {
     const id = randomUUID(),
       title = `${SHELLS[shell].label} ${group.opened[shell]}`,
       command =
-        process.platform === "win32"
-          ? SHELLS[shell].command
-          : (process.env.SHELL ?? "/bin/sh");
+        process.platform !== "win32"
+          ? (process.env.SHELL ?? "/bin/sh")
+          : typeof SHELLS[shell].command === "function"
+            ? SHELLS[shell].command()
+            : SHELLS[shell].command,
+      windowsBash = process.platform === "win32" && shell === "bash";
     const child = pty.spawn(
       command,
       process.platform === "win32" && shell === "powershell"
         ? ["-NoLogo", "-NoProfile"]
-        : [],
+        : windowsBash
+          ? ["--login", "-i"]
+          : [],
       {
         cwd: project.path,
-        env: subscriptionEnvironment(),
+        // Git's login profile would otherwise move to the home folder.
+        env: windowsBash
+          ? { ...subscriptionEnvironment(), CHERE_INVOKING: "1" }
+          : subscriptionEnvironment(),
         cols: 100,
         rows: 24,
         name: "xterm-256color",

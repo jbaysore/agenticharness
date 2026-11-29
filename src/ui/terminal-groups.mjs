@@ -3,6 +3,7 @@
 export const SHELL_CHOICES = [
   ["powershell", "PowerShell"],
   ["cmd", "Command Prompt"],
+  ["bash", "Git Bash"],
 ];
 export function terminalGroups(sessions = []) {
   const groups = new Map();

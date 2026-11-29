@@ -71,7 +71,7 @@ across reload after both a lost response and an unreceived request.
   check through the installed GitHub CLI also retrieved real CI twice with the
   same result; it made no GitHub changes and called no models.
 - `npm run test:terminal`: real Edge and Windows ConPTY, no inference. Passed
-  PowerShell/Command Prompt execution, native copy/paste shortcuts, clipboard
+  PowerShell/Command Prompt/Git Bash execution, native copy/paste shortcuts, clipboard
   buttons, Ctrl+C interruption, tab/pane lifecycle and replay after reload.
   A 25-character command appeared in 62 ms with the old HTTP input endpoint
   artificially delayed; no per-key HTTP requests were made. Transport tests

@@ -98,7 +98,7 @@ async function worker() {
     assert.ok(predicate(), message);
   };
   try {
-    for (const shell of ["powershell", "cmd"]) {
+    for (const shell of ["powershell", "cmd", "bash"]) {
       for (let cycle = 0; cycle < 2; cycle++) {
         const session = app.terminals.create(project, { shell });
         app.terminals.write(
@@ -316,7 +316,7 @@ Start-ScheduledTask -TaskName ${quote(name)}`);
     const terminals = await waitFile(response);
     assert.equal(terminals.ok, true, terminals.error);
     const checks = await jsonFile(join(data, "terminal-checks.json"));
-    assert.equal(checks.checks.length, 8);
+    assert.equal(checks.checks.length, 11);
     await delay(1000);
     await trace("Stop");
     const files = (await readdir(started.runDirectory)).filter((f) =>

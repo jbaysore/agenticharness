@@ -810,9 +810,12 @@ pane keeps the shell running, and the **End** button or the sidebar close button
 stops it. The Terminal tab in the work panel starts shells in the focused
 chat's worktree.
 
-A terminal pane has tabs. **+** in the tab bar adds a PowerShell or Command
-Prompt tab to that terminal, in the same folder. The arrow beside **New
-terminal** starts a new terminal window with either shell. Each tab is its own
+A terminal pane has tabs. **+** in the tab bar adds a PowerShell, Command
+Prompt or Git Bash tab to that terminal, in the same folder. The arrow beside
+**New terminal** starts a new terminal window with any of those shells. Git Bash
+is found the same way as for agent commands (`HARNESS_BASH_PATH`, then the usual
+Git for Windows install folders) and starts as a login shell in the project
+folder. Each tab is its own
 shell and keeps running while hidden or while the pane is closed. Ending a
 terminal stops all of its tabs. Up to sixteen tabs can be open in total.
 The **Terminals** section of the sidebar folds away, and stays folded after a
