@@ -7,6 +7,8 @@ import {
 
 const API = "https://openrouter.ai/api/v1/";
 const CATALOG_TTL = 5 * 60 * 1000;
+// Refresh inside the TTL so approved models never go stale between turns.
+const AUTO_REFRESH = 4 * 60 * 1000;
 const POLICY_KEY = "openrouter-policy";
 const defaultPolicy = () => ({
   revision: 0,
@@ -174,6 +176,23 @@ export class OpenRouter extends EventEmitter {
       this.refreshing = null;
     });
     return this.refreshing;
+  }
+  // Background catalog reads are public metadata (no key, no inference).
+  // They run only while OpenRouter is enabled; approvals stay manual.
+  startAutoRefresh(interval = AUTO_REFRESH) {
+    clearInterval(this.autoRefresh);
+    this.autoRefresh = setInterval(() => this.backgroundRefresh(), interval);
+    this.autoRefresh.unref?.();
+    return this.backgroundRefresh();
+  }
+  async backgroundRefresh() {
+    if (this.closed || this.policy().enabled !== true) return;
+    try {
+      await this.catalogRefresh();
+    } catch {
+      // catalogRefresh already blocks inference until a later refresh succeeds.
+    }
+    if (!this.closed) this.emit("catalog");
   }
   check(modelId) {
     const policy = this.policy();
@@ -533,6 +552,7 @@ export class OpenRouter extends EventEmitter {
   }
   close() {
     this.closed = true;
+    clearInterval(this.autoRefresh);
     for (const abort of this.requests) abort.abort();
   }
 }

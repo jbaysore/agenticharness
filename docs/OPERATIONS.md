@@ -186,8 +186,11 @@ so its settings remain reachable.
 Open **Connections & usage → OpenRouter connection & model approvals**. This
 connection starts disabled, with no models approved and no stored API key.
 
-1. Choose **Refresh model catalog**. This reads public model metadata without
-   calling a model. Only free text models advertising tool calling are eligible.
+1. The model catalog loads when this panel opens and refreshes every four
+   minutes while it is open, and in the background while OpenRouter is
+   enabled. **Refresh model catalog** re-reads it on demand. This reads public
+   model metadata without calling a model. Only free text models advertising
+   tool calling are eligible.
 2. Select each exact model ID you accept. Review its catalog identity as well as
    its display name. New catalog entries are never approved automatically.
 3. Enter an OpenRouter API key. It is protected with Windows DPAPI for your

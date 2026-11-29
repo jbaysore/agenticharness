@@ -184,6 +184,8 @@ export class Controller extends EventEmitter {
         this.refreshOpenRouter().catch(() => {});
       };
       openrouter.on("change", this.openrouterChanged);
+      this.openrouterCatalog = () => this.refreshOpenRouter().catch(() => {});
+      openrouter.on("catalog", this.openrouterCatalog);
     }
     this.workers = { claude: runClaudeWorker, codex: runCodexWorker };
     this.openReviewer = openReviewerOption;
@@ -2827,6 +2829,7 @@ export class Controller extends EventEmitter {
     clearTimeout(this.providerTimer);
     await this.watchers.close();
     this.openrouter?.off("change", this.openrouterChanged);
+    this.openrouter?.off("catalog", this.openrouterCatalog);
     this.openrouter?.close();
     for (const { abort } of this.planReviewJobs.values()) abort.abort();
     for (const { abort } of this.pauseChecks.values()) abort.abort();

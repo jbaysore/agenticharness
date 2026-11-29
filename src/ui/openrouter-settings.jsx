@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { api } from "./api.mjs";
 
+// Matches the host's background refresh, inside its 5-minute catalog TTL.
+const CATALOG_REFRESH = 4 * 60 * 1000;
+
 export function OpenRouterSettings({ onChanged }) {
   const [settings, setSettings] = useState(null),
     [allowed, setAllowed] = useState([]),
@@ -20,16 +23,36 @@ export function OpenRouterSettings({ onChanged }) {
   };
   useEffect(() => {
     let alive = true;
+    // Catalog refresh does not discard an unsaved selection or key.
+    const refreshCatalog = () =>
+      api("/api/providers/openrouter/catalog", {}).then(
+        async (value) => {
+          if (!alive) return;
+          setSettings(value);
+          await onChanged?.();
+        },
+        (e) => {
+          if (alive) setError(e.message);
+        },
+      );
     api("/api/providers/openrouter").then(
       (value) => {
-        if (alive) load(value);
+        if (!alive) return;
+        load(value);
+        if (
+          !value.catalogAt ||
+          Date.now() - Date.parse(value.catalogAt) > CATALOG_REFRESH
+        )
+          refreshCatalog();
       },
       (e) => {
         if (alive) setError(e.message);
       },
     );
+    const timer = setInterval(refreshCatalog, CATALOG_REFRESH);
     return () => {
       alive = false;
+      clearInterval(timer);
     };
   }, []);
   const run = async (work) => {
@@ -215,7 +238,7 @@ export function OpenRouterSettings({ onChanged }) {
               <p className="muted">
                 {settings.catalogAt
                   ? "No matching free models with tool support."
-                  : "Refresh the catalog, then approve exact models. Nothing is approved automatically."}
+                  : "Loading the free model catalog… Approve exact models once it appears. Nothing is approved automatically."}
               </p>
             )}
           </div>

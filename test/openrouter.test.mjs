@@ -381,6 +381,29 @@ test("expired metadata, changed identity and changed prices stop requests before
   assert.equal(f.inference().length, 0);
 });
 
+test("background catalog refresh keeps approvals usable only while enabled", async (t) => {
+  let now = 0;
+  const f = await fixture(t, { now: () => now });
+  const catalogReads = () =>
+    f.requests.filter((r) => r.url.endsWith("/models")).length;
+  await f.service.startAutoRefresh(60 * 60 * 1000);
+  assert.equal(catalogReads(), 0, "disabled OpenRouter reads nothing");
+  await f.service.catalogRefresh();
+  await f.approve();
+  now = 6 * 60 * 1000;
+  assert.match(
+    (await f.service.inspect()).models[0].description,
+    /fresh catalog/,
+  );
+  let announced = 0;
+  f.service.on("catalog", () => announced++);
+  await f.service.backgroundRefresh();
+  assert.equal(announced, 1);
+  assert.equal((await f.service.inspect()).models[0].disabled, false);
+  assert.equal(f.service.policy().allowedModels.length, 1);
+  assert.equal(f.inference().length, 0);
+});
+
 test("revocation while loading a key is rechecked before dispatch", async (t) => {
   let release, started;
   const loading = new Promise((r) => {

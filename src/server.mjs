@@ -1185,6 +1185,7 @@ export async function createHarness({
   if (startProviders) controller.watchers.start();
   controller.memoryWeb?.startMaintenance();
   controller.providers = [await openrouter.inspect()];
+  if (startProviders) openrouter.startAutoRefresh().catch(() => {});
   controller.tidyAll();
   controller.on("event", (event) => {
     const data = `id: ${event.id}\ndata: ${JSON.stringify(event)}\n\n`;
