@@ -48,6 +48,7 @@ import {
   askHostAllowed,
   checkMode,
   goalQuestionAnswers,
+  goalSwitchText,
   questionKey,
   usageContinuationText,
   usageGoalPrompt,
@@ -383,7 +384,7 @@ export class Controller extends EventEmitter {
     }
     prepared.watchOrigin = watchOrigin;
     if (
-      prepared.resumeGoal &&
+      (prepared.resumeGoal || prepared.resumeGoalFrom) &&
       (active || this.store.queuedInputs(chatId).length)
     )
       throw new Error("Resume the Goal after this chat's current work ends");
@@ -422,6 +423,7 @@ export class Controller extends EventEmitter {
       resumeGoal = false,
       continueAfterUsage = false,
       resumeAfterUsageReset = false,
+      resumeGoalFrom = null,
       ownerDisplay = null,
     },
   ) {
@@ -438,6 +440,8 @@ export class Controller extends EventEmitter {
         ...(receipt.status === "steered" && { steered: true }) } };
     }
     if (this.pauseChecks.has(chatId)) throw new Error("Wait for the provider to confirm the Goal pause before sending more work");
+    if (resumeGoalFrom && (resumeGoal || continueAfterUsage || resumeAfterUsageReset))
+      throw new Error("Resume the Goal or move it to another provider, not both.");
     // Resuming reactivates the saved Goal; the message only marks the turn.
     if (resumeGoal) {
       if (!resumableGoals(chat).some((g) => g.provider === provider))
@@ -478,6 +482,29 @@ export class Controller extends EventEmitter {
           fallback: text,
         });
       }
+    }
+    // A paused Goal can move to another provider at any time. Like a usage
+    // continuation, the host writes the prompt and the objective carries over.
+    if (resumeGoalFrom) {
+      if (
+        !resumableGoals(chat).some(
+          (g) => g.provider === resumeGoalFrom && g.status !== "owner",
+        )
+      )
+        throw new Error("That agent has no paused Goal to move.");
+      if (provider === resumeGoalFrom)
+        throw new Error("Choose a different provider to move the Goal to.");
+      parsed = true;
+      mode = "goal";
+      const from =
+        this.providers.find((p) => p.id === resumeGoalFrom)?.name ||
+        resumeGoalFrom;
+      const objective =
+        chat.sessions[resumeGoalFrom]?.goal?.objective ||
+        chat.goalProgress?.objective ||
+        null;
+      text = goalSwitchText({ from, objective });
+      continuedGoalObjective = objective || text;
     }
     // The stopped model continues its own session. The host writes the prompt.
     // A resumable Goal is reactivated instead of being replaced by that prompt.
@@ -543,6 +570,7 @@ export class Controller extends EventEmitter {
       mode === "goal" &&
       !continueAfterUsage &&
       !resumeAfterUsageReset &&
+      !resumeGoalFrom &&
       ownerDisplay == null &&
       (body || files.length || resumeGoal)
     ) {
@@ -578,6 +606,7 @@ export class Controller extends EventEmitter {
       resumeGoal: Boolean(resumeGoal),
       continueAfterUsage: Boolean(continueAfterUsage),
       resumeAfterUsageReset: Boolean(resumeAfterUsageReset),
+      resumeGoalFrom: resumeGoalFrom || null,
       continuedGoalObjective,
       continuedGoalPrompt,
     };
@@ -612,6 +641,7 @@ export class Controller extends EventEmitter {
       replaceGoal: prepared.replaceGoal,
       continueAfterUsage: prepared.continueAfterUsage,
       resumeAfterUsageReset: prepared.resumeAfterUsageReset,
+      resumeGoalFrom: prepared.resumeGoalFrom,
       continuedGoalObjective: prepared.continuedGoalObjective,
       continuedGoalPrompt: prepared.continuedGoalPrompt,
       watchOrigin: prepared.watchOrigin,
@@ -1184,7 +1214,10 @@ export class Controller extends EventEmitter {
     }
     const activeEntry = this.active.get(chat.id);
     const resumeGoal = chat.mode === "goal" && Boolean(activeEntry?.resumeGoal);
-    const continueAfterUsage = Boolean(activeEntry?.continueAfterUsage);
+    // A usage continuation and a move to another provider both keep the Goal.
+    const continueAfterUsage = Boolean(
+      activeEntry?.continueAfterUsage || activeEntry?.resumeGoalFrom,
+    );
     const resumeAfterUsageReset = Boolean(activeEntry?.resumeAfterUsageReset);
     const savedGoal = chat.sessions[run.provider]?.goal;
     const previousProgress = chat.goalProgress;

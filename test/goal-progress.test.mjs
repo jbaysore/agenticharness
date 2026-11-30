@@ -179,6 +179,29 @@ test("usage handoff preserves the phase list and sends it to the next provider",
   assert.equal(progress.status, "complete");
 });
 
+test("moving a paused Goal keeps the phase list and sends it to the next provider", async (t) => {
+  const f = fixture(t);
+  f.controller.runners.codex = async (ctx) => {
+    ctx.goalState("active", "Fix the parser");
+    ctx.emit("work", codexPlan());
+    ctx.goalState("paused");
+    return { status: "completed" };
+  };
+  f.controller.runners.claude = async (ctx) => {
+    assert.match(ctx.addendum, /\[completed\] Inspect the parser/);
+    assert.deepEqual(f.store.conversation(f.chat.id).goalProgress.phases, normalized);
+    ctx.goalState("complete");
+    return { status: "completed" };
+  };
+  const first = await f.send();
+  assert.equal(f.store.conversation(f.chat.id).usage_stopped_at, null);
+  await f.send({ provider: "claude", resumeGoalFrom: "codex" });
+  const progress = f.store.conversation(f.chat.id).goalProgress;
+  assert.equal(progress.goalId, first.id);
+  assert.equal(progress.provider, "claude");
+  assert.equal(progress.status, "complete");
+});
+
 for (const mode of ["default", "plan", "ask"]) {
   test(`${mode} does not collect Goal phases or receive Goal progress instructions`, async (t) => {
     const f = fixture(t, "codex", mode);

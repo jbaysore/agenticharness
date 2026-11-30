@@ -31,6 +31,7 @@ test("control retries keep their exact action ID across reloads and prevent ambi
   const reloaded = memory(Object.fromEntries(storage.data));
   assert.equal(prepareControlAction(choice, reloaded).actionId, first.actionId);
   assert.throws(() => prepareControlAction({ ...choice, model: "another" }, reloaded), /awaiting confirmation/);
+  assert.throws(() => prepareControlAction({ ...choice, continueAfterUsage: null, resumeGoalFrom: "codex" }, reloaded), /awaiting confirmation/);
   assert.equal(readPending("chat", reloaded).model, "m");
   savePending("chat", null, reloaded);
   assert.notEqual(prepareControlAction(choice, reloaded).actionId, first.actionId);

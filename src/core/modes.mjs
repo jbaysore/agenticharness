@@ -47,6 +47,12 @@ export function usageContinuationText({ from, mode, objective } = {}) {
     return `${base}\n\nStay in ${mode} mode.`;
   return base;
 }
+// The user message stored when a paused Goal moves to another provider.
+export function goalSwitchText({ from, objective } = {}) {
+  const who = from || "the previous provider";
+  const base = `The paused goal moves from ${who} to you. Continue it from the latest progress. Do not repeat completed work. Inspect the repository before assuming what already changed.`;
+  return objective ? `${base}\n\nThe goal is still:\n${objective}` : base;
+}
 // What the new provider's Goal is set to. The saved objective stays intact;
 // the extra line is only the prompt that asks the new provider to pick up.
 // The same provider continues its own session once included usage is back.

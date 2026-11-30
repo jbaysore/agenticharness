@@ -1534,6 +1534,41 @@ test("a usage stop can continue on another provider without replacing a Goal", a
   }
 });
 
+test("a paused Goal can move to another provider without a usage stop", async () => {
+  const store = new Store(":memory:"), controller = new Controller(store, {});
+  controller.providers = [
+    { id: "codex", name: "Codex", models: [{ id: "m", efforts: [] }] },
+    { id: "claude", name: "Claude Code", models: [{ id: "m", efforts: [] }] },
+  ];
+  const chat = store.createConversation({ projectId: store.addProject("move", process.cwd()).id, provider: "codex", model: "m", mode: "goal" });
+  const prepare = (actionId, extra) =>
+    controller.prepareSend(chat.id, { actionId, text: "", provider: "claude", model: "m", resumeGoalFrom: "codex", ...extra });
+  try {
+    assert.throws(() => prepare("move-goal-none-paused"), /no paused Goal to move/);
+    store.setGoalState(chat.id, "codex", "prior-run", "paused", "Ship the parser");
+    store.addMessage({ conversationId: chat.id, role: "assistant", provider: "codex", model: "m", content: "Started the parser." });
+    assert.throws(() => prepare("move-goal-same-provider", { provider: "codex" }), /different provider/);
+    assert.throws(() => prepare("move-goal-with-resume", { resumeGoal: true }), /not both/);
+    assert.throws(() => prepare("move-goal-with-usage", { continueAfterUsage: true }), /not both/);
+    let seen;
+    controller.runners.claude = async (ctx) => {
+      seen = { text: ctx.text, goalObjective: ctx.goalObjective, handoff: ctx.handoff,
+        stored: store.conversation(chat.id).sessions.claude.goal.objective };
+      return { status: "completed" };
+    };
+    const run = controller.send(chat.id, { actionId: "move-goal-to-claude-run", text: "", provider: "claude", model: "m", resumeGoalFrom: "codex" });
+    await controller.active.get(chat.id).task;
+    assert.equal(store.run(run.id).status, "completed", store.run(run.id).error);
+    assert.equal(store.conversation(chat.id).provider, "claude");
+    assert.equal(store.conversation(chat.id).mode, "goal");
+    assert.equal(seen.stored, "Ship the parser");
+    assert.equal(seen.goalObjective, "Ship the parser");
+    assert.match(seen.text, /The paused goal moves from Codex to you\./);
+    assert.match(seen.text, /The goal is still:\nShip the parser/);
+    assert.match(seen.handoff, /Started the parser/);
+  } finally { await controller.close(); store.close(); }
+});
+
 test("usage continuation retries retain the stopped provider and its original Goal", async () => {
   const store = new Store(':memory:'), controller = new Controller(store, {});
   controller.providers = ['codex', 'claude'].map(id => ({id, models: [{id: 'm', efforts: []}]}));

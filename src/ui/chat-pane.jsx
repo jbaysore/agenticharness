@@ -190,6 +190,36 @@ function ResetWait({ at }) {
   return <>{resetLabel(at, now)}.</>;
 }
 
+// A paused Goal can move to any other connected agent that takes Goals,
+// whether or not its own agent still has usage.
+function GoalMovePicker({ goal, providers, provider, model, effort, busy, disabled, onChange, onOpenConnections }) {
+  const options = { stoppedProvider: goal.provider, mode: "goal" };
+  const choices = continuationProviders(providers, options);
+  if (!choices.length)
+    return (
+      <button type="button" className="notice-dismiss" disabled
+        title={continuationUnavailableTitle(providers, options)}>
+        Resume with another provider
+      </button>
+    );
+  return (
+    <ModelPicker
+      className="notice-continue"
+      providers={choices}
+      provider={provider}
+      model={model}
+      effort={effort}
+      onChange={onChange}
+      onOpenConnections={onOpenConnections}
+      renderTrigger={(props) => (
+        <button {...props} className="notice-dismiss" disabled={disabled}>
+          {busy ? "Starting…" : "Resume with another provider"}
+        </button>
+      )}
+    />
+  );
+}
+
 const permissionModes = [
   [
     "auto",
@@ -790,15 +820,19 @@ export function ChatPane({
     }
   }
   // Picking a model sends the continuation. The draft stays put, and the
-  // host writes the prompt for the new provider.
-  async function continueAfterUsage(choice) {
+  // host writes the prompt for the new provider. A paused Goal moves the
+  // same way when resumeGoalFrom names the agent that owns it.
+  async function continueAfterUsage(choice, resumeGoalFrom = null) {
     if (!chat || busy || sending.current || chat.activeRun || !choice?.model)
       return;
     setBusy(true);
     sending.current = true;
     try {
       const body = prepareControlAction({ chatId: chat.id, provider: choice.provider, model: choice.model,
-        effort: choice.effort || null, permissions, mode: chat.mode ?? mode, continueAfterUsage: true });
+        effort: choice.effort || null, permissions,
+        ...(resumeGoalFrom
+          ? { mode: "goal", resumeGoalFrom }
+          : { mode: chat.mode ?? mode, continueAfterUsage: true }) });
       await api(`/api/chats/${chat.id}/messages`, body);
       savePending(chat.id, null);
       setProvider(choice.provider);
@@ -1213,14 +1247,29 @@ export function ChatPane({
                 </span>
               )}{" "}
               Resume picks up where {providerName(goal.provider)} left off.
-              <button
-                type="button"
-                className="notice-dismiss"
-                disabled={busy || modeBusy || permissionsBusy}
-                onClick={() => resumeGoal(goal)}
-              >
-                Resume goal
-              </button>
+              <div className="notice-actions">
+                <button
+                  type="button"
+                  className="notice-dismiss"
+                  disabled={busy || modeBusy || permissionsBusy}
+                  onClick={() => resumeGoal(goal)}
+                >
+                  Resume goal
+                </button>
+                {!(goal.status === "usageLimited" && chat.usage_stopped_at) && (
+                  <GoalMovePicker
+                    goal={goal}
+                    providers={providers}
+                    provider={provider}
+                    model={model}
+                    effort={effort}
+                    busy={busy}
+                    disabled={busy || modeBusy || permissionsBusy}
+                    onChange={(choice) => continueAfterUsage(choice, goal.provider)}
+                    onOpenConnections={onOpenConnections}
+                  />
+                )}
+              </div>
             </div>
           ))}
         {/* Finished proposals use the same review and feedback flow as plans
