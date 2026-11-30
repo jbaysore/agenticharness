@@ -249,6 +249,7 @@ export class SelfRestart {
           id: request.id,
           target: request.target,
           status: request.status,
+          gated: this.gated,
           blockers: request.blockers ?? [],
           error: request.error ?? null,
           idleTerminals: this.terminals.idle().length,
@@ -421,12 +422,14 @@ export class SelfRestart {
     this.ticking = this.advance()
       .catch(async (error) => {
         if (this.stopped) return;
+        const gateReleased = this.gated;
         this.gated = false;
         this.state.request.status = "failed";
         this.state.request.error = error.message;
         delete this.state.handoff;
+        if (gateReleased) this.publish();
         await this.save();
-        this.publish();
+        if (!gateReleased) this.publish();
       })
       .finally(() => {
         this.ticking = null;
@@ -440,17 +443,18 @@ export class SelfRestart {
   async advance() {
     const request = this.state.request,
       target = request.target;
-    const wait = async (blockers) => {
+    const wait = async (blockers, gateReleased = false) => {
       this.idleSince = null;
-      if (
+      const changed =
         request.status !== "waiting" ||
-        JSON.stringify(request.blockers) !== JSON.stringify(blockers)
-      ) {
+        JSON.stringify(request.blockers) !== JSON.stringify(blockers);
+      if (changed) {
         request.status = "waiting";
         request.blockers = blockers;
-        await this.save();
-        this.publish();
       }
+      if (gateReleased) this.publish();
+      if (changed) await this.save();
+      if (changed && !gateReleased) this.publish();
     };
     const sourceBlock = await this.sourceReady(target);
     // A newer commit on the delivery branch includes the queued one, so the
@@ -519,6 +523,7 @@ export class SelfRestart {
       this.gated = false;
       return wait(this.blockers());
     }
+    this.publish();
     const snapshot = join(
       this.dataDir,
       "self-restart-" + request.id + ".sqlite",
@@ -542,7 +547,7 @@ export class SelfRestart {
       helper.cancel?.();
       this.gated = false;
       if (!this.stopped)
-        return wait(finalSourceBlock ? [finalSourceBlock] : finalBlockers);
+        return wait(finalSourceBlock ? [finalSourceBlock] : finalBlockers, true);
       return;
     }
     this.state.previous = this.fallback;

@@ -342,7 +342,8 @@ export function ChatPane({
   // A saved chat brings its own agent. An unconfirmed send is settled with the
   // host before its text is restored, so it is never submitted twice. Once the
   // host confirms it never took the message, the text is an ordinary draft and
-  // the chat no longer reopens by itself on every start.
+  // the chat no longer reopens by itself on every start. A restart-refused
+  // draft keeps its action ID so it can be retried after the client reloads.
   useEffect(() => {
     if (!chat) return;
     setProvider(chat.provider);
@@ -364,6 +365,7 @@ export function ChatPane({
           }
           return reload(chat.id);
         }
+        if (pending.rejectedByRestart) return;
         if (pending.continueAfterUsage || pending.resumeGoal) {
           report(new Error("The continuation was not received. Choose the same action to retry safely."));
           return;
@@ -674,6 +676,7 @@ export function ChatPane({
               mode: turnMode,
               ...(planFeedback && { parsed: true }),
             };
+      delete body.rejectedByRestart;
       savePending(c.id, body);
       const visible = prepared.text.trim();
       const showQueued =
@@ -713,6 +716,11 @@ export function ChatPane({
         if (!accepted) {
           setDraft(text);
           setAttachments(files);
+          if (body && e.selfRestart?.gated) {
+            savePending(c.id, { ...body, rejectedByRestart: true });
+            saveDraft(c.id, text);
+            saveDraftAttachments(c.id, files);
+          }
         }
         report(e);
       }

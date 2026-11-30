@@ -25,7 +25,7 @@ export function readPending(chatId, storage = window.sessionStorage) {
 // must not turn a different model/effort choice into a second continuation.
 export function prepareControlAction(spec, storage = window.sessionStorage) {
   const pending = readPending(spec.chatId, storage);
-  if (pending) {
+  if (pending && !pending.rejectedByRestart) {
     const fields = ["provider", "model", "effort", "permissions", "mode", "continueAfterUsage", "resumeGoal"];
     if (!fields.every((key) => (pending[key] ?? null) === (spec[key] ?? null)))
       throw new Error("A submission is awaiting confirmation. Retry the same choice or reload to reconcile it before choosing another model.");

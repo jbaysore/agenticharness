@@ -58,6 +58,24 @@ test("unconfirmed submission survives a reload with its original action ID", () 
   assert.equal(readPending("chat", storage), null);
   assert.equal(storage.data.size, 0);
 });
+test("a restart-refused draft does not block a Goal continuation", () => {
+  const storage = memory();
+  savePending("chat", {
+    chatId: "chat",
+    actionId: "restart-refused-draft",
+    text: "Draft",
+    rejectedByRestart: true,
+  }, storage);
+  const resume = prepareControlAction({
+    chatId: "chat",
+    provider: "codex",
+    model: "fixture",
+    mode: "goal",
+    resumeGoal: true,
+  }, storage);
+  assert.notEqual(resume.actionId, "restart-refused-draft");
+  assert.deepEqual(readPending("chat", storage), resume);
+});
 test("each chat keeps its own unconfirmed submission", () => {
   const storage = memory();
   const first = { actionId: "action-for-first", chatId: "a", text: "one" },

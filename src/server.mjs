@@ -231,7 +231,11 @@ export async function createHarness({
         if (
           selfRestart?.gated ||
           (process.env.HARNESS_RESTART_REQUEST && !selfRestart)
-        )
+        ) {
+          const canReadState =
+            path.startsWith("/api/") &&
+            req.headers["x-harness-client"] === "1" &&
+            (owner || onHost(req, localOrigin) || auth.authenticated(req));
           return json(
             res,
             503,
@@ -239,9 +243,11 @@ export async function createHarness({
               error:
                 "Harness is restarting. Your message can be retried with the same action ID.",
               restarting: true,
+              selfRestart: canReadState ? selfRestart?.status() : undefined,
             },
             { "Retry-After": "2" },
           );
+        }
         inflightWrites++;
         counted = true;
       }

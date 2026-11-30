@@ -253,6 +253,49 @@ test("all chats, durable queues, approvals, terminals and host jobs block switch
   }
 });
 
+test("restart status publishes the admission lock before handoff finishes and its release on abort", async () => {
+  const f = await fixture();
+  const statuses = [];
+  const reached = Promise.withResolvers(),
+    release = Promise.withResolvers();
+  f.controller.on("event", (event) => {
+    if (event.type === "self-restart") statuses.push(event.payload);
+  });
+  const handoff = f.coordinator.handoff;
+  f.coordinator.handoff = async (spec) => {
+    reached.resolve();
+    await release.promise;
+    return handoff(spec);
+  };
+  let tick;
+  try {
+    const { id } = await f.coordinator.request(f.source, "default");
+    assert.equal(statuses.at(-1).gated, false);
+    tick = f.coordinator.tick();
+    await Promise.race([
+      reached.promise,
+      tick.then(() => assert.fail("Restart did not reach the suspended handoff")),
+    ]);
+    assert.equal(statuses.at(-1).id, id);
+    assert.equal(statuses.at(-1).status, "preparing");
+    assert.equal(statuses.at(-1).gated, true);
+    assert.deepEqual(f.coordinator.status(), statuses.at(-1));
+    assert.throws(() => f.coordinator.assertAdmission(), /Harness is restarting/);
+
+    f.jobs = 1;
+    release.resolve();
+    await tick;
+    assert.equal(statuses.at(-1).id, id);
+    assert.equal(statuses.at(-1).status, "waiting");
+    assert.equal(statuses.at(-1).gated, false);
+    assert.doesNotThrow(() => f.coordinator.assertAdmission());
+  } finally {
+    release.resolve();
+    await tick;
+    await f.close();
+  }
+});
+
 test("source changes postpone switching and an idle interval is reset by new work", async () => {
   const f = await fixture({ idleMs: 5000 });
   try {
@@ -1094,13 +1137,25 @@ app.controller.runners.codex=async()=>({status:'completed'});
       "Content-Type": "application/json",
       "X-Harness-Client": "1",
     };
-    const post = () =>
+    const post = (clientHeaders = headers) =>
       fetch(current.runtime.origin + "/api/chats/" + f.chat.id + "/messages", {
         method: "POST",
-        headers,
+        headers: clientHeaders,
         body: JSON.stringify(body),
       });
-    assert.equal((await post()).status, 503);
+    const blocked = await post();
+    assert.equal(blocked.status, 503);
+    const denied = await blocked.json();
+    assert.equal(denied.restarting, true);
+    assert.equal(denied.selfRestart.id, spec.requestId);
+    assert.equal(denied.selfRestart.gated, true);
+    const withoutClientHeader = await post({ "Content-Type": "application/json" });
+    assert.equal(withoutClientHeader.status, 503);
+    assert.equal((await withoutClientHeader.json()).selfRestart, undefined);
+    const state = await fetch(current.runtime.origin + "/api/state", {
+      headers,
+    }).then((r) => r.json());
+    assert.deepEqual(state.selfRestart, denied.selfRestart);
     assert.equal(
       (
         await fetch(current.runtime.origin + "/internal/restart/activate", {

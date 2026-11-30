@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 const storageKey = "harness.restart-progress.v1";
@@ -22,7 +22,7 @@ function savePending(value) {
 
 function RestartDialog({ recovering }) {
   const ref = useRef(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = ref.current,
       previous = document.activeElement;
     dialog.showModal();
@@ -72,20 +72,18 @@ function RestartDialog({ recovering }) {
 // event alone cannot dismiss it: the new client and its workspace must be ready.
 export function useRestartProgress({ restart, ready, ensureReady }) {
   const [pending, setPending] = useState(readPending);
-  const finished = useRef(null),
-    check = useRef(ensureReady);
+  const blockingId =
+    restart?.gated || restarting(restart?.status) ? restart.id : null;
+  const blockingStatus =
+    restart?.status === "recovering" ? "recovering" : "restarting";
+  const check = useRef(ensureReady);
   check.current = ensureReady;
-  useEffect(() => {
-    if (
-      !restart?.id ||
-      !restarting(restart.status) ||
-      finished.current === restart.id
-    )
-      return;
-    const next = { id: restart.id, status: restart.status };
+  useLayoutEffect(() => {
+    if (!blockingId) return;
+    const next = { id: blockingId, status: blockingStatus };
     savePending(next);
     setPending(next);
-  }, [restart?.id, restart?.status]);
+  }, [blockingId, blockingStatus]);
   useEffect(() => {
     if (!pending || !ready) return;
     let cancelled = false,
@@ -94,7 +92,6 @@ export function useRestartProgress({ restart, ready, ensureReady }) {
       try {
         if (await check.current()) {
           if (cancelled) return;
-          finished.current = pending.id;
           savePending(null);
           setPending(null);
           return;
@@ -109,7 +106,7 @@ export function useRestartProgress({ restart, ready, ensureReady }) {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [pending?.id, ready]);
+  }, [pending?.id, blockingId, blockingStatus, ready]);
   return pending ? (
     <RestartDialog recovering={pending.status === "recovering"} />
   ) : null;

@@ -223,6 +223,10 @@ function App() {
     build = useRef(loadedBuild);
   limit.current = columnBudget;
   const report = useCallback((e, kind = "error") => {
+    if (e.selfRestart?.gated) {
+      setState((s) => ({ ...s, selfRestart: e.selfRestart }));
+      return;
+    }
     setToastKind(kind);
     setError(e.message ?? String(e));
     clearTimeout(errorTimer.current);
@@ -430,10 +434,13 @@ function App() {
         // Chats with an unconfirmed send come first, then the address, then the last layout.
         const linked = parseSearch(location.search),
           saved = readPanes(),
+          unconfirmed = Object.values(readAllPending())
+            .filter((submission) => !submission.rejectedByRestart)
+            .map((submission) => submission.chatId),
           wanted = parseSearch(
             "?chat=" +
               [
-                ...Object.keys(readAllPending()),
+                ...unconfirmed,
                 ...(linked.length ? linked : saved.chats),
               ].join(","),
           );
@@ -446,7 +453,7 @@ function App() {
         // Terminals are not in the address, so the saved arrangement brings them
         // back, unless the address names a different set of chats.
         const layout = readLayout(),
-          unsent = Object.keys(readAllPending()).filter(
+          unsent = unconfirmed.filter(
             (id) => !layout.items.some((item) => item.chatId === id),
           ),
           layoutChats = layout.items.map((item) => item.chatId).filter(Boolean),

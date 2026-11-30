@@ -30,6 +30,8 @@ export async function api(path, body, method, headers = {}) {
   if (!response.ok) {
     const error = new Error(data.error ?? "Request failed");
     error.status = response.status;
+    if (response.status === 503 && data.restarting === true)
+      error.selfRestart = data.selfRestart;
     throw error;
   }
   return data;

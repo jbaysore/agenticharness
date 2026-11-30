@@ -108,11 +108,14 @@ try {
   await page.evaluate(() => {
     window.restartBrowserMarker = true;
   });
-  app.controller.event(null, null, "self-restart", {
+  const waiting = {
     id: "browser-fixture",
     status: "waiting",
+    gated: false,
     blockers: ["Unfinished or unconfirmed Goal sessions", "Open terminals"],
-  });
+  };
+  const gated = { ...waiting, gated: true, blockers: [] };
+  app.controller.event(null, null, "self-restart", waiting);
   await expect(
     page.getByRole("status", { name: "Harness update status" }),
   ).toContainText("open terminals");
@@ -121,13 +124,59 @@ try {
   ).toContainText("unfinished or unconfirmed goal sessions");
   const dialog = page.getByRole("dialog", { name: "Harness is restarting" });
   await expect(dialog).not.toBeVisible();
-  allowUse = false;
-  app.controller.event(null, null, "self-restart", {
-    id: "browser-fixture",
-    status: "restarting",
-    blockers: [],
+  await input.press("End");
+  await input.press("!");
+  await expect(input).toHaveValue("Unsent draft survives a Harness update!");
+  await input.press("Backspace");
+  await page.getByLabel("Upload files").setInputFiles({
+    name: "restart-draft.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("Keep this with the draft."),
   });
+  const attachment = page.getByLabel("Remove restart-draft.txt");
+  await expect(attachment).toBeVisible();
+
+  // A write can reach the new gate before its live status reaches the browser.
+  const messages = "**/api/chats/*/messages";
+  let rejectedAction;
+  const rejectMessage = (route) => {
+    rejectedAction = route.request().postDataJSON().actionId;
+    return route.fulfill({
+      status: 503,
+      json: {
+        error: "Harness is restarting. Your message can be retried with the same action ID.",
+        restarting: true,
+        selfRestart: gated,
+      },
+    });
+  };
+  await page.route(messages, rejectMessage);
+  allowUse = false;
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
   await expect(dialog).toBeVisible();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "same action ID" }),
+  ).toHaveCount(0);
+  await expect(input).toHaveValue("Unsent draft survives a Harness update");
+  await expect(attachment).toBeAttached();
+  await page.unroute(messages, rejectMessage);
+
+  await expect(input).not.toBeFocused();
+  allowUse = true;
+  app.controller.event(null, null, "self-restart", waiting);
+  await expect(dialog).not.toBeVisible();
+  await input.focus();
+  await expect(input).toBeFocused();
+
+  // The same update can acquire the gate again while its phase is still waiting.
+  const sendButton = page.getByRole("button", { name: "Send message", exact: true });
+  const bounds = await sendButton.boundingBox();
+  allowUse = false;
+  app.controller.event(null, null, "self-restart", gated);
+  await expect(dialog).toBeVisible();
+  await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  await page.keyboard.press("Enter");
+  await expect(input).toHaveValue("Unsent draft survives a Harness update");
   await expect(dialog).toContainText(
     "Sorry! Harness is restarting to apply the latest changes.",
   );
@@ -160,6 +209,10 @@ try {
     path: resolve(".local/screenshots/restart-progress-mobile.png"),
   });
   await page.setViewportSize({ width: 1280, height: 720 });
+  app.controller.event(null, null, "self-restart", {
+    ...gated,
+    status: "restarting",
+  });
   const { port, instanceId } = app.runtime;
   const beforeBuild = await fetch(app.runtime.origin + "/health").then((r) =>
     r.json(),
@@ -207,6 +260,7 @@ try {
   releaseWorkspace();
   await expect(dialog).not.toBeVisible({ timeout: 15000 });
   await expect(input).toHaveValue("Unsent draft survives a Harness update");
+  await expect(attachment).toBeVisible();
   const chat = app.store.conversations()[0];
   if (app.store.messages(chat.id).filter((m) => m.role === "user").length !== 1)
     throw new Error("A message was replayed during reconnect");
@@ -229,9 +283,21 @@ try {
   await expect(recovering).not.toBeVisible({ timeout: 15000 });
   await input.focus();
   await expect(input).toBeFocused();
+  const retried = page.waitForRequest(
+    (request) => request.method() === "POST" && request.url().endsWith("/messages"),
+  );
+  await sendButton.click();
+  const retry = (await retried).postDataJSON();
+  if (!rejectedAction || retry.actionId !== rejectedAction)
+    throw new Error("The draft retry changed its action ID");
+  if (retry.attachments.length !== 1)
+    throw new Error("The draft retry lost its attachment");
+  if ("rejectedByRestart" in retry)
+    throw new Error("The draft retry sent a browser-only field");
+  await expect(input).toHaveValue("");
   if (errors.length) throw new Error(errors.join("\n"));
   console.log(
-    "Passed: unconfirmed Goal stop and waiting feedback, restart progress modal, desktop/mobile layout, readiness-based dismissal, rollback feedback, host/client reload, draft recovery, and no replay; no inference.",
+    "Passed: restart admission modal, send race, same-action retry, waiting and rollback feedback, desktop/mobile layout, host/client reload, and draft recovery without replay; no inference.",
   );
 } finally {
   releaseWorkspace?.();
