@@ -164,12 +164,16 @@ const finishRuns = async (controller) => {
   );
 };
 const startLocalCommand = (f, input = {}) =>
-  f.controller.watchers.startCommand(f.chat.id, input, {
-    command: "fixture command",
-    shell: "cmd",
-    shellName: "Command Prompt",
-    cwd: process.cwd(),
-  });
+  f.controller.watchers.startCommand(
+    f.chat.id,
+    { expiryHours: 6, ...input },
+    {
+      command: "fixture command",
+      shell: "cmd",
+      shellName: "Command Prompt",
+      cwd: process.cwd(),
+    },
+  );
 const terminal = (status = "success", extra = {}) => ({
   status,
   identity: sha,
@@ -1037,7 +1041,7 @@ test("command polling recognizes a live process using the real OS identity looku
     f.register();
     const watch = await f.controller.watchers.startCommand(
       f.chat.id,
-      {},
+      { expiryHours: 6 },
       {
         command: "identity-only fixture",
         shell: "cmd",
@@ -1089,7 +1093,7 @@ test("command expiry stops a matching process and leaves a reused process id alo
     live = { pid: 42, createdAt: "2020-01-01T00:00:05.000Z" };
     const reused = await f.controller.watchers.startCommand(
       f.chat.id,
-      { expiryHours: 0.25 },
+      { expiryHours: 0.05 },
       {
         command: "echo again",
         shell: "cmd",
@@ -1097,6 +1101,7 @@ test("command expiry stops a matching process and leaves a reused process id alo
         cwd: process.cwd(),
       },
     );
+    assert.equal(reused.expiresAt, f.now + 3 * 60_000);
     f.controller.watchers.cancel(f.chat.id, reused.id);
     await Promise.all([...f.controller.watchers.pendingStops]);
     assert.deepEqual(kills, []);
@@ -1118,7 +1123,7 @@ test("a command with no exit code is unknown and does not count as success", asy
     f.register();
     const watch = await f.controller.watchers.startCommand(
       f.chat.id,
-      {},
+      { expiryHours: 6 },
       {
         command: "echo missing",
         shell: "cmd",
@@ -1153,7 +1158,7 @@ test("a failed process lookup keeps a command watched while its runner heartbeat
     f.register();
     const watch = await f.controller.watchers.startCommand(
       f.chat.id,
-      {},
+      { expiryHours: 6 },
       {
         command: "echo slow lookup",
         shell: "cmd",
@@ -1261,6 +1266,7 @@ test("active command and log watches postpone quiet reviews but still investigat
     });
     const file = await f.controller.watchers.createFile(f.chat.id, {
       path: "progress.log",
+      expiryHours: 6,
       until: "matches",
       pattern: "DONE",
       resumeOn: ["complete"],
@@ -1443,6 +1449,78 @@ test("review intervals must fit before expiry at registration", async () => {
       reviewAfterMinutes: 359,
     });
     assert.equal(ci.reviewAfterMinutes, 359);
+  } finally {
+    await f.close();
+  }
+});
+
+test("local watches reject missing and invalid timeouts before registration", async () => {
+  const f = fixture({
+    commands: { start: async () => assert.fail("Invalid command was launched") },
+  });
+  try {
+    f.register();
+    for (const expiryHours of [undefined, 0, -1, Infinity, 1e20]) {
+      await assert.rejects(
+        prepareWatchedCommand(
+          { command: "echo fixture", expiryHours },
+          {
+            project: { path: process.cwd() },
+            approve: () => assert.fail("Invalid timeout reached approval"),
+            signal: new AbortController().signal,
+          },
+        ),
+        /expiryHours/,
+      );
+      await assert.rejects(startLocalCommand(f, { expiryHours }), /expiryHours/);
+      await assert.rejects(
+        f.controller.watchers.createFile(f.chat.id, {
+          path: "done.txt",
+          until: "appears",
+          expiryHours,
+        }),
+        /expiryHours/,
+      );
+    }
+    assert.equal(f.store.watchStore.list(f.chat.id).length, 1);
+  } finally {
+    await f.close();
+  }
+});
+
+test("local watches keep polling beyond 24 hours and expire at their chosen deadlines", async () => {
+  const kills = [];
+  const f = fixture({
+    commands: commandDouble(
+      async () => recorded,
+      async () => ({ done: false }),
+      kills,
+    ),
+  });
+  const hour = 3_600_000;
+  try {
+    f.register();
+    const command = await startLocalCommand(f, { expiryHours: 48 });
+    const file = await f.controller.watchers.createFile(f.chat.id, {
+      path: "watch-timeout-fixture.done",
+      until: "appears",
+      expiryHours: 72,
+    });
+    assert.equal(command.expiresAt, f.now + 48 * hour);
+    assert.equal(file.expiresAt, f.now + 72 * hour);
+    f.end();
+    f.advance(25 * hour);
+    await f.controller.watchers.tick();
+    assert.equal(f.store.watchStore.get(command.id).status, "pending");
+    assert.equal(f.store.watchStore.get(file.id).status, "pending");
+    f.advance(23 * hour);
+    await f.controller.watchers.tick();
+    assert.equal(f.store.watchStore.get(command.id).status, "expired");
+    assert.deepEqual(kills, [42]);
+    assert.equal(f.store.watchStore.get(file.id).status, "pending");
+    f.advance(24 * hour);
+    await f.controller.watchers.tick();
+    assert.equal(f.store.watchStore.get(file.id).status, "expired");
   } finally {
     await f.close();
   }
@@ -1647,6 +1725,7 @@ test("old local watches gain ten-minute reviews without rearming revoked follow-
     f.register();
     const watch = await f.controller.watchers.createFile(f.chat.id, {
       path: "old.done",
+      expiryHours: 6,
       until: "appears",
       resumeOn: ["complete"],
       continuation: "Check the producer.",
@@ -1702,6 +1781,7 @@ test("slow GitHub checks do not block new local checks or duplicate the outstand
     await Promise.resolve();
     const file = await f.controller.watchers.createFile(f.chat.id, {
       path: "ready.txt",
+      expiryHours: 6,
       until: "appears",
     });
     await writeFile(join(root, "ready.txt"), "ready");
@@ -1853,6 +1933,7 @@ test("a file that does not exist yet can appear, and an escaping ancestor is rej
     f.register();
     const watch = await f.controller.watchers.handle(f.chat.id, "watch_file", {
       path: "nested/leaf.txt",
+      expiryHours: 6,
       until: "appears",
     });
     f.end();
@@ -1872,6 +1953,7 @@ test("a file that does not exist yet can appear, and an escaping ancestor is rej
       () =>
         f.controller.watchers.handle(f.chat.id, "watch_file", {
           path: "link/secret.txt",
+          expiryHours: 6,
           until: "appears",
         }),
       /escapes the worktree/,
@@ -1899,6 +1981,7 @@ test("file watches ignore shared-project files and resume once for their worktre
     f.register();
     const input = {
       path: "nested/job.done",
+      expiryHours: 6,
       until: "appears",
       resumeOn: ["complete"],
       continuation: "Inspect the job result.",
@@ -2045,6 +2128,7 @@ test("file watches keep their registered directory across restart and chat-folde
       path: "job.done",
       until: "matches",
       pattern: "ready",
+      expiryHours: 6,
     });
     const chatId = f.chat.id;
     f.end();
@@ -2089,6 +2173,7 @@ test("legacy file watches recover their chat directory and discard observations 
         {
           path: "job.done",
           until: "stable",
+          expiryHours: 6,
           resumeOn: ["complete"],
           continuation: "Inspect the recovered job result.",
         },
@@ -2138,12 +2223,14 @@ test("worktree file watches reject escaping links at registration and on later p
       () =>
         f.controller.watchers.handle(f.chat.id, "watch_file", {
           path: "outside/job.done",
+          expiryHours: 6,
           until: "appears",
         }),
       /escapes the worktree/,
     );
     const watch = await f.controller.watchers.handle(f.chat.id, "watch_file", {
       path: "later/job.done",
+      expiryHours: 6,
       until: "appears",
     });
     f.end();
@@ -2172,12 +2259,14 @@ test("an unavailable worktree fails instead of watching the shared project", asy
     const watch = await f.controller.watchers.handle(f.chat.id, "watch_file", {
       path: "job.done",
       until: "appears",
+      expiryHours: 6,
     });
     await rm(worktreePath, { recursive: true });
     await assert.rejects(
       () =>
         f.controller.watchers.handle(f.chat.id, "watch_file", {
           path: "other.done",
+          expiryHours: 6,
           until: "appears",
         }),
       /worktree could not be resolved/,

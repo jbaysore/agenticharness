@@ -123,13 +123,18 @@ app.controller.runners.codex = async (ctx) => {
     await ctx.history("watch_command", {
       command: "echo watched",
       shell: "cmd",
+      expiryHours: 48,
     });
     await ctx.history("watch_pull_request", {
       repository: "owner/repo",
       pr: 4,
     });
     await writeFile(join(projectPath, "ready.txt"), "hello");
-    await ctx.history("watch_file", { path: "ready.txt", until: "appears" });
+    await ctx.history("watch_file", {
+      path: "ready.txt",
+      until: "appears",
+      expiryHours: 48,
+    });
     ctx.emit("text", {
       nativeId: randomUUID(),
       text: "Local watches registered.",
@@ -138,6 +143,7 @@ app.controller.runners.codex = async (ctx) => {
     watch = await ctx.history("watch_command", {
       command: "echo progress",
       shell: "cmd",
+      expiryHours: 1,
       resumeOn: ["complete"],
       continuation: "Verify the build result.",
       reviewAfterMinutes: 6,
@@ -147,6 +153,7 @@ app.controller.runners.codex = async (ctx) => {
       path: "progress.log",
       until: "matches",
       pattern: "DONE",
+      expiryHours: 1,
     });
     await ctx.history("yield_to_watch", {
       ids: [watch.id],

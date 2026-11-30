@@ -613,14 +613,14 @@ export async function runClaude(
             shell: z.enum(["powershell", "cmd", "bash"]).optional(),
             cwd: z.string().optional(), isolateDependencies: z.boolean().optional(),
             resumeOn: z.array(z.enum(["success", "failure", "complete"])).max(3).optional(),
-            continuation: z.string().max(2000).optional(), expiryHours: z.number().min(0.25).max(24).optional(),
+            continuation: z.string().max(2000).optional(), expiryHours: z.number().positive(),
           },
           watch_file: {
             reviewAfterMinutes: z.number().int().min(1).max(1440).optional(),
             path: z.string().min(1).max(1000), until: z.enum(["appears", "stable", "matches"]),
             pattern: z.string().min(1).max(200).optional(),
             resumeOn: z.array(z.enum(["success", "failure", "complete"])).max(3).optional(),
-            continuation: z.string().max(2000).optional(), expiryHours: z.number().min(0.25).max(24).optional(),
+            continuation: z.string().max(2000).optional(), expiryHours: z.number().positive(),
           },
         }[t.name], async (args) => ({ content: [{ type: "text", text: JSON.stringify(await ctx.history(t.name, args)) }] }))),
       ...(ctx.tools ?? [])

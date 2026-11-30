@@ -601,8 +601,9 @@ access failures are visible in chat.
 `watch_command` uses the same permission review as `run_command`. The host
 records the runner's process id and operating-system start time. Cancel,
 archive, and expiry kill the process tree only when both still match. A reused
-process id is left alone. Expiry is the command's runtime bound, default six
-hours and at most 24. The card says whether the command was stopped or left
+process id is left alone. The agent must supply a positive timeout in hours
+using `expiryHours`. That timeout is the command's runtime limit, and it can
+exceed 24 hours. The card says whether the command was stopped or left
 running without further monitoring. A command that ends while the host is not
 running, with no saved exit code, is an error rather than a success. A detached
 runner keeps going across a host restart.
@@ -619,8 +620,10 @@ at the first read. Later it reports a merge, a close, a new approval, a request
 for changes, a new comment, or a new commit. Comments already on the pull
 request do not fire. Terminal observations settle for 60 seconds, like CI.
 
-`watch_file` waits until a relative path appears, stays the same size and
-modification time for 60 seconds, or its last 8KB contains a literal pattern.
+`watch_file` also requires a positive `expiryHours` timeout and accepts
+durations longer than 24 hours. It waits until a relative path appears, stays
+the same size and modification time for 60 seconds, or its last 8KB contains a
+literal pattern.
 The target does not need to exist yet. Each poll resolves the nearest existing
 parent and requires that path, and every new component, to stay inside the
 worktree. A symlink that escapes is an error and is not followed.

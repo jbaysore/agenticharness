@@ -5,7 +5,11 @@ import { GitHubCI } from "./github-ci.mjs";
 import { commandControls } from "./command-watch.mjs";
 import { inspectFile, tailFile } from "./file-watch.mjs";
 import { identitiesMatch } from "./process-identity.mjs";
-import { defaultWatchExpiryHours, validateReviewTiming } from "./watch-tools.mjs";
+import {
+  defaultWatchExpiryHours,
+  localWatchDeadline,
+  validateReviewTiming,
+} from "./watch-tools.mjs";
 
 export const watching = (watch) =>
   ["registering", "pending", "settling", "retrying"].includes(watch.status);
@@ -555,7 +559,7 @@ export class Watchers {
     if (!matches(watch)) watch.armed = false;
     this.save(watch);
   }
-  admission(chatId, input) {
+  admission(chatId, input, { local = false } = {}) {
     const chat = this.store.conversation(chatId),
       active = this.controller.active.get(chatId);
     if (!active || active.abort.signal.aborted)
@@ -569,7 +573,7 @@ export class Watchers {
       );
     const resumeOn = input.resumeOn ?? [],
       continuation = input.continuation ?? "",
-      hours = input.expiryHours ?? defaultWatchExpiryHours;
+      hours = input.expiryHours ?? (local ? undefined : defaultWatchExpiryHours);
     if (
       !Array.isArray(resumeOn) ||
       resumeOn.length > 3 ||
@@ -586,8 +590,12 @@ export class Watchers {
       );
     if (["ask", "plan"].includes(chat.mode) && resumeOn.length)
       throw new Error("Ask and Plan watchers are notification only.");
-    if (!Number.isFinite(hours) || hours < 0.25 || hours > 24)
+    if (!local && (!Number.isFinite(hours) || hours < 0.25 || hours > 24))
       throw new Error("Watcher expiry must be between 0.25 and 24 hours.");
+    const now = this.now();
+    const expiresAt = local
+      ? localWatchDeadline(hours, now)
+      : now + hours * 3_600_000;
     if (
       this.records.list().filter(watching).length >= 50 ||
       this.records.list(chatId).filter(watching).length >= 10
@@ -600,11 +608,11 @@ export class Watchers {
       active,
       resumeOn: [...new Set(resumeOn)],
       continuation: continuation.trim(),
-      hours,
+      expiresAt,
     };
   }
   blank(chatId, admitted, extra) {
-    const { chat, active, resumeOn, continuation, hours } = admitted;
+    const { chat, active, resumeOn, continuation, expiresAt } = admitted;
     return {
       id: randomUUID(),
       chatId,
@@ -621,7 +629,7 @@ export class Watchers {
       reviewedAt: this.now(),
       lastActivityAt: this.now(),
       reviewedAt: this.now(),
-      expiresAt: this.now() + hours * 3_600_000,
+      expiresAt,
       nextCheckAt: this.now(),
       status: "registering",
       resumeOn,
@@ -681,7 +689,6 @@ export class Watchers {
     };
   }
   async createFile(chatId, input) {
-    validateReviewTiming(input);
     if (!["appears", "stable", "matches"].includes(input.until))
       throw new Error("Choose appears, stable, or matches.");
     if (input.until === "matches") {
@@ -693,7 +700,8 @@ export class Watchers {
         throw new Error("Give a literal pattern of at most 200 characters.");
     } else if (input.pattern != null)
       throw new Error("A pattern is only used when waiting for a match.");
-    const admitted = this.admission(chatId, input);
+    const admitted = this.admission(chatId, input, { local: true });
+    validateReviewTiming(input);
     const root = this.fileRoot(chatId);
     const found = await inspectFile(root, input.path);
     if (found.error) throw new Error(found.error);
@@ -723,8 +731,8 @@ export class Watchers {
     };
   }
   async startCommand(chatId, input, prepared) {
+    const admitted = this.admission(chatId, input, { local: true });
     validateReviewTiming(input);
-    const admitted = this.admission(chatId, input);
     const watch = this.blank(chatId, admitted, {
       kind: "command",
       reviewAfterMinutes: input.reviewAfterMinutes,
