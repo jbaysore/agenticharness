@@ -3013,19 +3013,130 @@ button:has(> .tab-dot) {
 }
 .restart-progress-modal {
   margin: auto;
-  width: min(460px, calc(100vw - 32px));
+  width: min(520px, calc(100vw - 32px));
   color: var(--text);
-}
-.restart-progress-bar {
-  display: block;
-  width: 100%;
-  height: 8px;
-  margin-top: 24px;
-  accent-color: var(--signal);
 }
 .restart-progress-modal .restart-progress-status {
-  margin: 12px 0 22px;
+  margin: 0;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+.restart-steps {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 20px 0;
+  padding: 18px 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--bg-sunken);
+  list-style: none;
+}
+.restart-steps::before {
+  content: "";
+  position: absolute;
+  top: 37px;
+  inset-inline: 16.67%;
+  border-top: 1px solid var(--line-stronger);
+}
+.restart-step {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 10px;
+  text-align: center;
+  padding-inline: 8px;
+}
+.restart-step-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border: 1px solid var(--line-stronger);
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--text-3);
+}
+.restart-step[data-state="active"] .restart-step-icon {
+  border-color: var(--text-2);
+  background: var(--surface-3);
   color: var(--text);
+  animation: restart-step-pulse 2s ease-in-out infinite;
+}
+.restart-step[data-state="complete"] .restart-step-icon {
+  color: var(--add);
+  border-color: color-mix(in srgb, var(--add) 50%, var(--surface));
+}
+@keyframes restart-step-pulse {
+  50% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--text) 12%, transparent);
+  }
+}
+.restart-step-label {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.restart-step-state {
+  display: block;
+  margin-top: 3px;
+  color: var(--text-3);
+  font-size: 11px;
+}
+.restart-step[data-state="active"] .restart-step-state {
+  color: var(--text-2);
+}
+.restart-versions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px 16px;
+  margin: 18px 0 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+.restart-versions dt {
+  color: var(--text-2);
+  font-size: 11px;
+}
+.restart-versions dd {
+  margin: 3px 0 0;
+  font-size: 13px;
+}
+.restart-progress-modal #restart-progress-note {
+  margin: 16px 0 0;
+  line-height: 1.5;
+}
+@media (max-width: 440px) {
+  .restart-progress-modal {
+    padding: 20px;
+  }
+  .restart-steps {
+    grid-template-columns: 1fr;
+    gap: 12px;
+    padding: 14px;
+  }
+  .restart-steps::before {
+    inset: 34px auto 34px 33px;
+    border: 0;
+    border-left: 1px solid var(--line-stronger);
+  }
+  .restart-step {
+    display: flex;
+    align-items: center;
+    padding: 0;
+    text-align: start;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .restart-progress-modal,
+  .restart-step[data-state="active"] .restart-step-icon {
+    animation: none;
+  }
 }
 .modal > header {
   display: flex;

@@ -112,6 +112,8 @@ try {
     id: "browser-fixture",
     status: "waiting",
     gated: false,
+    activeRevision: "3ab49d2".padEnd(40, "0"),
+    target: "a17e645".padEnd(40, "0"),
     blockers: ["Unfinished or unconfirmed Goal sessions", "Open terminals"],
   };
   const gated = { ...waiting, gated: true, blockers: [] };
@@ -123,6 +125,13 @@ try {
     page.getByRole("status", { name: "Harness update status" }),
   ).toContainText("unfinished or unconfirmed goal sessions");
   const dialog = page.getByRole("dialog", { name: "Harness is restarting" });
+  const currentStep = (modal = dialog) => modal.locator('[aria-current="step"]');
+  const expectVersions = async () => {
+    await expect(dialog.getByText("Current version")).toBeVisible();
+    await expect(dialog.getByText("3ab49d2", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("Update version")).toBeVisible();
+    await expect(dialog.getByText("a17e645", { exact: true })).toBeVisible();
+  };
   await expect(dialog).not.toBeVisible();
   await input.press("End");
   await input.press("!");
@@ -154,6 +163,8 @@ try {
   allowUse = false;
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   await expect(dialog).toBeVisible();
+  await expect(currentStep()).toContainText("Back up workspace");
+  await expectVersions();
   await expect(
     page.getByRole("alert").filter({ hasText: "same action ID" }),
   ).toHaveCount(0);
@@ -162,8 +173,11 @@ try {
   await page.unroute(messages, rejectMessage);
 
   await expect(input).not.toBeFocused();
-  allowUse = true;
   app.controller.event(null, null, "self-restart", waiting);
+  const updateWaiting = page.getByRole("dialog", { name: "Update is waiting" });
+  await expect(updateWaiting.getByRole("status")).toContainText("wait until Harness can restart safely");
+  allowUse = true;
+  await expect(updateWaiting).not.toBeVisible();
   await expect(dialog).not.toBeVisible();
   await input.focus();
   await expect(input).toBeFocused();
@@ -174,16 +188,12 @@ try {
   allowUse = false;
   app.controller.event(null, null, "self-restart", gated);
   await expect(dialog).toBeVisible();
+  await expect(currentStep()).toContainText("Back up workspace");
+  await expect(dialog.locator('[data-state="complete"]')).toHaveCount(0);
   await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
   await page.keyboard.press("Enter");
   await expect(input).toHaveValue("Unsent draft survives a Harness update");
-  await expect(dialog).toContainText(
-    "Sorry! Harness is restarting to apply the latest changes.",
-  );
-  await expect(
-    dialog.getByRole("progressbar", { name: "Harness restart progress" }),
-  ).toBeVisible();
-  await expect(dialog.getByRole("progressbar")).not.toHaveAttribute("value");
+  await expect(dialog.getByRole("status")).toContainText("backing up your workspace");
   await expect(
     dialog.getByRole("button", { name: "Close dialog" }),
   ).toHaveCount(0);
@@ -194,10 +204,15 @@ try {
   await expect
     .poll(() => dialog.evaluate((node) => node.matches(":modal")))
     .toBe(true);
+  await expect(currentStep().locator(".restart-step-icon")).toHaveCSS("animation-name", "restart-step-pulse");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(currentStep().locator(".restart-step-icon")).toHaveCSS("animation-name", "none");
   await mkdir(resolve(".local/screenshots"), { recursive: true });
   await page.screenshot({
     path: resolve(".local/screenshots/restart-progress-desktop.png"),
   });
+  const steps = dialog.getByRole("list", { name: "Restart stages" });
+  await expect(steps).toHaveCSS("grid-template-columns", /^\S+ \S+ \S+$/);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect
     .poll(async () => {
@@ -205,6 +220,7 @@ try {
       return bounds && bounds.x >= 12 && bounds.x + bounds.width <= 378;
     })
     .toBe(true);
+  await expect(steps).toHaveCSS("grid-template-columns", /^\S+$/);
   await page.screenshot({
     path: resolve(".local/screenshots/restart-progress-mobile.png"),
   });
@@ -213,12 +229,16 @@ try {
     ...gated,
     status: "restarting",
   });
+  await expect(currentStep()).toContainText("Restart Harness");
+  await expect(dialog.locator('[data-state="complete"]')).toContainText("Back up workspace");
+  await expect(dialog.getByRole("status")).toContainText("Waiting to reconnect to Harness");
   const { port, instanceId } = app.runtime;
   const beforeBuild = await fetch(app.runtime.origin + "/health").then((r) =>
     r.json(),
   );
   await app.close();
   await expect(dialog).toBeVisible();
+  await expect(currentStep()).toContainText("Restart Harness");
   // Simulate a separately prepared client arriving with the replacement host.
   // Only this worktree's ignored build output changes; the live app is untouched.
   await utimes(client, original.atime, new Date(original.mtimeMs + 10000));
@@ -257,6 +277,9 @@ try {
     .toBe(false);
   await expect.poll(() => waitingLoads).toBeGreaterThan(0);
   await expect(dialog).toBeVisible();
+  await expect(currentStep()).toContainText("Reload chats");
+  await expect(dialog.locator('[data-state="complete"]')).toHaveCount(2);
+  await expectVersions();
   releaseWorkspace();
   await expect(dialog).not.toBeVisible({ timeout: 15000 });
   await expect(input).toHaveValue("Unsent draft survives a Harness update");
@@ -272,6 +295,8 @@ try {
   });
   const recovering = page.getByRole("dialog", { name: "Restoring Harness" });
   await expect(recovering).toBeVisible();
+  await expect(currentStep(recovering)).toContainText("Restore previous version");
+  await expect(recovering.getByRole("status")).toContainText("restoring the previous version");
   app.controller.event(null, null, "self-restart", {
     id: "recovery-fixture",
     status: "failed",
@@ -295,9 +320,18 @@ try {
   if ("rejectedByRestart" in retry)
     throw new Error("The draft retry sent a browser-only field");
   await expect(input).toHaveValue("");
+
+  // A marker from the earlier UI did not contain a phase or version details.
+  allowUse = false;
+  await page.evaluate(() => sessionStorage.setItem("harness.restart-progress.v1",
+    JSON.stringify({ id: "legacy-fixture", status: "restarting" })));
+  await page.reload();
+  await expect(currentStep()).toContainText("Restart Harness");
+  allowUse = true;
+  await expect(dialog).not.toBeVisible();
   if (errors.length) throw new Error(errors.join("\n"));
   console.log(
-    "Passed: restart admission modal, send race, same-action retry, waiting and rollback feedback, desktop/mobile layout, host/client reload, and draft recovery without replay; no inference.",
+    "Passed: restart stages, versions, admission lock, second attempt, rollback, reduced motion, desktop/mobile layout, host/client reload, and draft recovery without replay; no inference.",
   );
 } finally {
   releaseWorkspace?.();

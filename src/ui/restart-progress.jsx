@@ -1,12 +1,35 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
+import { Icon } from "./components.jsx";
 
 const storageKey = "harness.restart-progress.v1";
 const restarting = (status) => ["restarting", "recovering"].includes(status);
+const steps = [
+  { id: "backup", label: "Back up workspace", icon: "archive" },
+  { id: "restart", label: "Restart Harness", icon: "refresh" },
+  { id: "reload", label: "Reload chats", icon: "chat" },
+];
+const restartMessages = {
+  backup: "Harness is backing up your workspace before switching versions.",
+  restart: "Waiting to reconnect to Harness on your Windows computer.",
+  reload: "Harness is available. Reloading your chats and workspace.",
+  recovering: "Harness is restoring the previous version. Waiting to reconnect.",
+  waiting: "The update will wait until Harness can restart safely.",
+  failed: "Harness stopped applying the update. Your workspace is reopening.",
+};
 function readPending() {
   try {
     const saved = JSON.parse(sessionStorage.getItem(storageKey));
-    return saved?.id && restarting(saved.status) ? saved : null;
+    if (!saved?.id || !["restarting", "recovering", "waiting", "failed"].includes(saved.status))
+      return null;
+    const phase = steps.some((step) => step.id === saved.phase) ? saved.phase : "restart";
+    return { ...saved, phase };
   } catch {
     return null;
   }
@@ -20,7 +43,67 @@ function savePending(value) {
   }
 }
 
-function RestartDialog({ recovering }) {
+function RestartSteps({ phase, recovering }) {
+  const active = steps.findIndex((step) => step.id === phase);
+  return (
+    <ol className="restart-steps" role="list" aria-label="Restart stages">
+      {steps.map(({ id, icon, label }, index) => {
+        const state = index < active ? "complete" : index === active ? "active" : "pending";
+        const restoring = recovering && id === "restart";
+        return (
+          <li
+            key={id}
+            className="restart-step"
+            data-state={state}
+            aria-current={state === "active" ? "step" : undefined}
+          >
+            <span className="restart-step-icon">
+              <Icon name={state === "complete" ? "check" : restoring ? "back" : icon} />
+            </span>
+            <div>
+              <span className="restart-step-label">
+                {restoring ? "Restore previous version" : label}
+              </span>
+              <span className="restart-step-state">
+                {{ complete: "Complete", active: "In progress", pending: "Pending" }[state]}
+              </span>
+            </div>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function RestartVersions({ activeRevision, target }) {
+  const versions = target === activeRevision
+    ? [["Version", target]]
+    : [["Current version", activeRevision], ["Update version", target]];
+  const known = versions.filter(([, revision]) => typeof revision === "string" && revision);
+  if (!known.length) return null;
+  return (
+    <dl className="restart-versions">
+      {known.map(([label, revision]) => (
+        <div key={label}>
+          <dt>{label}</dt>
+          <dd><code title={revision}>{revision.slice(0, 7)}</code></dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function RestartDialog({ pending }) {
+  const { status, phase, activeRevision, target } = pending;
+  const recovering = status === "recovering";
+  const halted = status === "waiting" || status === "failed";
+  const title = {
+    restarting: "Harness is restarting",
+    recovering: "Restoring Harness",
+    waiting: "Update is waiting",
+    failed: "Update stopped",
+  }[status];
+  const announcement = halted || (recovering && phase === "restart") ? status : phase;
   const ref = useRef(null);
   useLayoutEffect(() => {
     const dialog = ref.current,
@@ -36,33 +119,19 @@ function RestartDialog({ recovering }) {
       ref={ref}
       className="modal restart-progress-modal"
       aria-labelledby="restart-progress-title"
-      aria-describedby="restart-progress-message restart-progress-note"
+      aria-describedby="restart-progress-note"
       tabIndex={-1}
       onCancel={(event) => event.preventDefault()}
     >
       <header>
-        <h2 id="restart-progress-title">
-          {recovering ? "Restoring Harness" : "Harness is restarting"}
-        </h2>
+        <h2 id="restart-progress-title">{title}</h2>
       </header>
-      <p id="restart-progress-message">
-        {recovering
-          ? "Sorry! The update couldn't start. Harness is restoring the previous version."
-          : "Sorry! Harness is restarting to apply the latest changes."}
-      </p>
-      <progress
-        className="restart-progress-bar"
-        aria-label="Harness restart progress"
-      />
       <p className="restart-progress-status" role="status">
-        {recovering
-          ? "Restoring your workspace…"
-          : "Waiting for Harness to be ready…"}
+        {restartMessages[announcement]}
       </p>
-      <p id="restart-progress-note">
-        Your chats and drafts are saved. This dialog will close automatically
-        when Harness is ready to use.
-      </p>
+      {!halted && <RestartSteps phase={phase} recovering={recovering} />}
+      <RestartVersions activeRevision={activeRevision} target={target} />
+      <p id="restart-progress-note">Your chats and drafts are saved. This window closes automatically.</p>
     </dialog>,
     document.body,
   );
@@ -72,28 +141,54 @@ function RestartDialog({ recovering }) {
 // event alone cannot dismiss it: the new client and its workspace must be ready.
 export function useRestartProgress({ restart, ready, ensureReady }) {
   const [pending, setPending] = useState(readPending);
-  const blockingId =
-    restart?.gated || restarting(restart?.status) ? restart.id : null;
-  const blockingStatus =
-    restart?.status === "recovering" ? "recovering" : "restarting";
+  const marker = useRef(pending);
+  const updatePending = useCallback((next) => {
+    marker.current = next;
+    savePending(next);
+    setPending(next);
+  }, []);
+  const { id, status, gated, activeRevision, target } = restart ?? {};
   const check = useRef(ensureReady);
   check.current = ensureReady;
   useLayoutEffect(() => {
-    if (!blockingId) return;
-    const next = { id: blockingId, status: blockingStatus };
-    savePending(next);
-    setPending(next);
-  }, [blockingId, blockingStatus]);
+    if (!id) return;
+    const previous = marker.current?.id === id ? marker.current : null;
+    const versions = {
+      id,
+      activeRevision: previous?.activeRevision || activeRevision,
+      target: target || previous?.target,
+    };
+    if (gated || restarting(status)) {
+      const phase = restarting(status) ? "restart" : "backup";
+      updatePending({
+        ...versions,
+        status: status === "recovering" ? "recovering" : "restarting",
+        phase: phase === "restart" && previous?.phase === "reload" ? "reload" : phase,
+      });
+    } else if (previous && status === "waiting") {
+      updatePending({ ...previous, ...versions, status: "waiting" });
+    } else if (previous && status === "failed") {
+      updatePending({
+        ...previous,
+        ...versions,
+        status: previous.phase === "backup" ? "failed" : "recovering",
+      });
+    }
+  }, [id, status, gated, activeRevision, target, updatePending]);
   useEffect(() => {
-    if (!pending || !ready) return;
+    if (!pending) return;
     let cancelled = false,
       timer;
+    const workspaceLoading = () => {
+      const current = marker.current;
+      if (!cancelled && current?.id === pending.id && current.phase !== "reload")
+        updatePending({ ...current, phase: "reload" });
+    };
     const poll = async () => {
       try {
-        if (await check.current()) {
+        if (await check.current(workspaceLoading, ready)) {
           if (cancelled) return;
-          savePending(null);
-          setPending(null);
+          updatePending(null);
           return;
         }
       } catch {
@@ -106,8 +201,6 @@ export function useRestartProgress({ restart, ready, ensureReady }) {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [pending?.id, blockingId, blockingStatus, ready]);
-  return pending ? (
-    <RestartDialog recovering={pending.status === "recovering"} />
-  ) : null;
+  }, [pending?.id, id, status, gated, ready, updatePending]);
+  return pending ? <RestartDialog pending={pending} /> : null;
 }

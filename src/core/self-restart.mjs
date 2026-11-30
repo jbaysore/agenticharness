@@ -248,6 +248,7 @@ export class SelfRestart {
       ? {
           id: request.id,
           target: request.target,
+          activeRevision: this.state.active?.revision ?? this.revision,
           status: request.status,
           gated: this.gated,
           blockers: request.blockers ?? [],

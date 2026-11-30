@@ -279,6 +279,7 @@ test("restart status publishes the admission lock before handoff finishes and it
     assert.equal(statuses.at(-1).id, id);
     assert.equal(statuses.at(-1).status, "preparing");
     assert.equal(statuses.at(-1).gated, true);
+    assert.equal(statuses.at(-1).activeRevision, f.coordinator.revision);
     assert.deepEqual(f.coordinator.status(), statuses.at(-1));
     assert.throws(() => f.coordinator.assertAdmission(), /Harness is restarting/);
 

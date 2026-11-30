@@ -545,7 +545,7 @@ function App() {
       return null;
     }
   }
-  async function checkBuild() {
+  async function checkBuild(onVerifiedBuild) {
     const first = await usableHost();
     if (!first) return null;
     const latest = first.build;
@@ -556,13 +556,17 @@ function App() {
     if (build.current === latest) return first;
     await new Promise((resolve) => setTimeout(resolve, 3000));
     const second = await usableHost();
-    if (second?.instanceId === first.instanceId && second.build === latest)
+    if (second?.instanceId === first.instanceId && second.build === latest) {
+      onVerifiedBuild?.();
       location.reload();
+    }
     return null;
   }
-  async function ensureRestartReady() {
-    const host = await checkBuild();
+  async function ensureRestartReady(onWorkspaceLoading, clientReady) {
+    const host = await checkBuild(onWorkspaceLoading);
     if (!host) return false;
+    onWorkspaceLoading();
+    if (!clientReady) return false;
     await refresh();
     await Promise.all([...tracked.current].map((id) => reload(id)));
     const latest = await usableHost();
