@@ -3089,6 +3089,27 @@ button:has(> .tab-dot) {
 .restart-step[data-state="active"] .restart-step-state {
   color: var(--text-2);
 }
+.restart-step > div {
+  justify-self: stretch;
+  min-width: 0;
+}
+.restart-step-bar {
+  display: block;
+  height: 3px;
+  margin: 6px 8px 0;
+  border-radius: 2px;
+  background: var(--line-strong);
+  overflow: hidden;
+}
+.restart-step-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--text-2);
+  transition: width 0.4s ease;
+}
+.restart-step[data-state="complete"] .restart-step-bar > span {
+  background: var(--add);
+}
 .restart-versions {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
@@ -3131,11 +3152,20 @@ button:has(> .tab-dot) {
     padding: 0;
     text-align: start;
   }
+  .restart-step > div {
+    flex: 1;
+  }
+  .restart-step-bar {
+    margin-inline: 0;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .restart-progress-modal,
   .restart-step[data-state="active"] .restart-step-icon {
     animation: none;
+  }
+  .restart-step-bar > span {
+    transition: none;
   }
 }
 .modal > header {

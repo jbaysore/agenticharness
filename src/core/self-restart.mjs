@@ -251,6 +251,8 @@ export class SelfRestart {
           activeRevision: this.state.active?.revision ?? this.revision,
           status: request.status,
           gated: this.gated,
+          // Back-up step completeness, 0-100, while the gate is held.
+          progress: this.gated ? (this.progress ?? 0) : null,
           blockers: request.blockers ?? [],
           error: request.error ?? null,
           idleTerminals: this.terminals.idle().length,
@@ -524,12 +526,26 @@ export class SelfRestart {
       this.gated = false;
       return wait(this.blockers());
     }
+    this.progress = 0;
     this.publish();
     const snapshot = join(
       this.dataDir,
       "self-restart-" + request.id + ".sqlite",
     );
-    await backup(this.store.db, snapshot);
+    // Copying pages is most of the step; starting the helper finishes it.
+    await backup(this.store.db, snapshot, {
+      progress: ({ totalPages, remainingPages }) => {
+        const percent = totalPages
+          ? Math.floor((85 * (totalPages - remainingPages)) / totalPages)
+          : 85;
+        if (percent - this.progress >= 5) {
+          this.progress = percent;
+          this.publish();
+        }
+      },
+    });
+    this.progress = 85;
+    this.publish();
     const helper = await this.handoff({
       dataDir: this.dataDir,
       // Use the checked helper belonging to this running version. The source
@@ -542,6 +558,8 @@ export class SelfRestart {
       requestId: request.id,
       environment: this.environment ?? {},
     });
+    this.progress = 95;
+    this.publish();
     const finalSourceBlock = await this.sourceReady(target);
     const finalBlockers = this.blockers();
     if (finalSourceBlock || finalBlockers.length || this.stopped) {

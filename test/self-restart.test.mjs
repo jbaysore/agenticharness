@@ -280,12 +280,18 @@ test("restart status publishes the admission lock before handoff finishes and it
     assert.equal(statuses.at(-1).status, "preparing");
     assert.equal(statuses.at(-1).gated, true);
     assert.equal(statuses.at(-1).activeRevision, f.coordinator.revision);
+    assert.equal(statuses.at(-1).progress, 85);
     assert.deepEqual(f.coordinator.status(), statuses.at(-1));
     assert.throws(() => f.coordinator.assertAdmission(), /Harness is restarting/);
+    const backups = statuses.filter((s) => s.gated).map((s) => s.progress);
+    assert.equal(backups[0], 0);
+    assert.deepEqual(backups, [...backups].sort((a, b) => a - b));
 
     f.jobs = 1;
     release.resolve();
     await tick;
+    assert.ok(statuses.some((s) => s.gated && s.progress === 95));
+    assert.equal(statuses.at(-1).progress, null);
     assert.equal(statuses.at(-1).id, id);
     assert.equal(statuses.at(-1).status, "waiting");
     assert.equal(statuses.at(-1).gated, false);

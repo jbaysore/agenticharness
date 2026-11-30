@@ -527,26 +527,34 @@ function App() {
   // restart from Hub it reloads itself. Drafts and unsent messages are saved.
   // Hub rebuilds before it restarts the host, so a new build is trusted only
   // once the same host has reported it twice, a few seconds apart.
-  async function usableHost() {
+  // The raw reading lets the restart dialog tell a stopped host from one
+  // that is starting or waiting for activation.
+  async function hostHealth() {
     try {
       const response = await fetch("/health", {
         cache: "no-store",
         signal: AbortSignal.timeout(3000),
       });
-      if (!response.ok) return null;
+      if (!response.ok) return { reachable: false };
       const h = await response.json();
-      return h.app === "Agentic Harness" &&
-        h.ready !== false &&
-        h.acceptingWork !== false &&
-        h.build
-        ? h
-        : null;
+      return h.app === "Agentic Harness"
+        ? { ...h, reachable: true }
+        : { reachable: false };
     } catch {
-      return null;
+      return { reachable: false };
     }
   }
-  async function checkBuild(onVerifiedBuild) {
-    const first = await usableHost();
+  const usableHealth = (h) =>
+    h.reachable && h.ready !== false && h.acceptingWork !== false && h.build
+      ? h
+      : null;
+  async function usableHost() {
+    return usableHealth(await hostHealth());
+  }
+  async function checkBuild(onVerifiedBuild, onHealth) {
+    const health = await hostHealth();
+    onHealth?.(health);
+    const first = usableHealth(health);
     if (!first) return null;
     const latest = first.build;
     if (!build.current) {
@@ -562,13 +570,23 @@ function App() {
     }
     return null;
   }
-  async function ensureRestartReady(onWorkspaceLoading, clientReady) {
-    const host = await checkBuild(onWorkspaceLoading);
+  // Reloading counts the verified host, this client, the workspace, each open
+  // chat and the final host check, in that order.
+  async function ensureRestartReady(onWorkspaceLoading, clientReady, report = {}) {
+    const host = await checkBuild(onWorkspaceLoading, report.health);
     if (!host) return false;
     onWorkspaceLoading();
+    const chats = [...tracked.current],
+      total = 4 + chats.length;
+    let done = 1;
+    report.reload?.(done, total);
     if (!clientReady) return false;
+    report.reload?.(++done, total);
     await refresh();
-    await Promise.all([...tracked.current].map((id) => reload(id)));
+    report.reload?.(++done, total);
+    await Promise.all(
+      chats.map((id) => reload(id).then(() => report.reload?.(++done, total))),
+    );
     const latest = await usableHost();
     return (
       latest?.instanceId === host.instanceId && latest.build === host.build

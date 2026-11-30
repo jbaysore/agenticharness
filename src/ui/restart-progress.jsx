@@ -7,6 +7,12 @@ import React, {
 } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "./components.jsx";
+import {
+  raisePercent,
+  reloadPercent,
+  restartPercent,
+  stepPercents,
+} from "./restart-steps.mjs";
 
 const storageKey = "harness.restart-progress.v1";
 const restarting = (status) => ["restarting", "recovering"].includes(status);
@@ -43,8 +49,9 @@ function savePending(value) {
   }
 }
 
-function RestartSteps({ phase, recovering }) {
+function RestartSteps({ phase, recovering, percents }) {
   const active = steps.findIndex((step) => step.id === phase);
+  const shown = stepPercents(phase, percents);
   return (
     <ol className="restart-steps" role="list" aria-label="Restart stages">
       {steps.map(({ id, icon, label }, index) => {
@@ -66,6 +73,18 @@ function RestartSteps({ phase, recovering }) {
               </span>
               <span className="restart-step-state">
                 {{ complete: "Complete", active: "In progress", pending: "Pending" }[state]}
+                {" · "}
+                {shown[id]}%
+              </span>
+              <span
+                className="restart-step-bar"
+                role="progressbar"
+                aria-label={restoring ? "Restore previous version" : label}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={shown[id]}
+              >
+                <span style={{ width: shown[id] + "%" }} />
               </span>
             </div>
           </li>
@@ -129,7 +148,9 @@ function RestartDialog({ pending }) {
       <p className="restart-progress-status" role="status">
         {restartMessages[announcement]}
       </p>
-      {!halted && <RestartSteps phase={phase} recovering={recovering} />}
+      {!halted && (
+        <RestartSteps phase={phase} recovering={recovering} percents={pending.percents} />
+      )}
       <RestartVersions activeRevision={activeRevision} target={target} />
       <p id="restart-progress-note">Your chats and drafts are saved. This window closes automatically.</p>
     </dialog>,
@@ -147,7 +168,7 @@ export function useRestartProgress({ restart, ready, ensureReady }) {
     savePending(next);
     setPending(next);
   }, []);
-  const { id, status, gated, activeRevision, target } = restart ?? {};
+  const { id, status, gated, activeRevision, target, progress } = restart ?? {};
   const check = useRef(ensureReady);
   check.current = ensureReady;
   useLayoutEffect(() => {
@@ -161,9 +182,13 @@ export function useRestartProgress({ restart, ready, ensureReady }) {
     if (gated || restarting(status)) {
       const phase = restarting(status) ? "restart" : "backup";
       updatePending({
+        ...previous,
         ...versions,
         status: status === "recovering" ? "recovering" : "restarting",
         phase: phase === "restart" && previous?.phase === "reload" ? "reload" : phase,
+        percents: phase === "backup"
+          ? raisePercent(previous?.percents, "backup", progress)
+          : previous?.percents,
       });
     } else if (previous && status === "waiting") {
       updatePending({ ...previous, ...versions, status: "waiting" });
@@ -174,7 +199,7 @@ export function useRestartProgress({ restart, ready, ensureReady }) {
         status: previous.phase === "backup" ? "failed" : "recovering",
       });
     }
-  }, [id, status, gated, activeRevision, target, updatePending]);
+  }, [id, status, gated, activeRevision, target, progress, updatePending]);
   useEffect(() => {
     if (!pending) return;
     let cancelled = false,
@@ -184,9 +209,37 @@ export function useRestartProgress({ restart, ready, ensureReady }) {
       if (!cancelled && current?.id === pending.id && current.phase !== "reload")
         updatePending({ ...current, phase: "reload" });
     };
+    // Readings only count for the step the dialog is on, and never lower it.
+    const current = () => {
+      const value = marker.current;
+      return !cancelled && value?.id === pending.id ? value : null;
+    };
+    const report = {
+      health(health) {
+        const value = current();
+        if (!value) return;
+        if (value.phase === "backup") {
+          if (health.reachable && health.instanceId && health.instanceId !== value.hostInstance)
+            updatePending({ ...value, hostInstance: health.instanceId });
+          return;
+        }
+        if (value.phase !== "restart") return;
+        const percents = raisePercent(value.percents, "restart",
+          restartPercent(health, { instanceId: value.hostInstance, sawDown: value.sawDown }));
+        const sawDown = Boolean(value.sawDown || !health.reachable);
+        if (percents !== value.percents || sawDown !== Boolean(value.sawDown))
+          updatePending({ ...value, sawDown, percents });
+      },
+      reload(done, total) {
+        const value = current();
+        if (value?.phase !== "reload") return;
+        const percents = raisePercent(value.percents, "reload", reloadPercent(done, total));
+        if (percents !== value.percents) updatePending({ ...value, percents });
+      },
+    };
     const poll = async () => {
       try {
-        if (await check.current(workspaceLoading, ready)) {
+        if (await check.current(workspaceLoading, ready, report)) {
           if (cancelled) return;
           updatePending(null);
           return;

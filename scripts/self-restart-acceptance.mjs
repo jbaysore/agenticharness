@@ -126,6 +126,8 @@ try {
   ).toContainText("unfinished or unconfirmed goal sessions");
   const dialog = page.getByRole("dialog", { name: "Harness is restarting" });
   const currentStep = (modal = dialog) => modal.locator('[aria-current="step"]');
+  const percent = (name, modal = dialog) =>
+    modal.getByRole("progressbar", { name }).getAttribute("aria-valuenow").then(Number);
   const expectVersions = async () => {
     await expect(dialog.getByText("Current version")).toBeVisible();
     await expect(dialog.getByText("3ab49d2", { exact: true })).toBeVisible();
@@ -190,6 +192,13 @@ try {
   await expect(dialog).toBeVisible();
   await expect(currentStep()).toContainText("Back up workspace");
   await expect(dialog.locator('[data-state="complete"]')).toHaveCount(0);
+  // Back-up completeness comes from the host and never goes back.
+  app.controller.event(null, null, "self-restart", { ...gated, progress: 40 });
+  await expect(currentStep()).toContainText("In progress · 40%");
+  app.controller.event(null, null, "self-restart", { ...gated, progress: 20 });
+  await expect.poll(() => percent("Back up workspace")).toBe(40);
+  expect(await percent("Restart Harness")).toBe(0);
+  await expect(dialog.getByText("Pending · 0%")).toHaveCount(2);
   await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
   await page.keyboard.press("Enter");
   await expect(input).toHaveValue("Unsent draft survives a Harness update");
@@ -231,6 +240,8 @@ try {
   });
   await expect(currentStep()).toContainText("Restart Harness");
   await expect(dialog.locator('[data-state="complete"]')).toContainText("Back up workspace");
+  await expect(dialog.locator('[data-state="complete"]')).toContainText("Complete · 100%");
+  expect(await percent("Back up workspace")).toBe(100);
   await expect(dialog.getByRole("status")).toContainText("Waiting to reconnect to Harness");
   const { port, instanceId } = app.runtime;
   const beforeBuild = await fetch(app.runtime.origin + "/health").then((r) =>
@@ -239,12 +250,16 @@ try {
   await app.close();
   await expect(dialog).toBeVisible();
   await expect(currentStep()).toContainText("Restart Harness");
+  // The old host stopping is the first restart milestone the browser can see.
+  await expect.poll(() => percent("Restart Harness")).toBe(30);
   // Simulate a separately prepared client arriving with the replacement host.
   // Only this worktree's ignored build output changes; the live app is untouched.
   await utimes(client, original.atime, new Date(original.mtimeMs + 10000));
   app = await start(port);
   if (app.runtime.instanceId === instanceId)
     throw new Error("Fixture did not replace its host");
+  // A new host answering but not yet accepting work is nearly done.
+  await expect.poll(() => percent("Restart Harness")).toBe(85);
   const afterBuild = await fetch(app.runtime.origin + "/health").then((r) =>
     r.json(),
   );
@@ -279,6 +294,9 @@ try {
   await expect(dialog).toBeVisible();
   await expect(currentStep()).toContainText("Reload chats");
   await expect(dialog.locator('[data-state="complete"]')).toHaveCount(2);
+  expect(await percent("Restart Harness")).toBe(100);
+  await expect.poll(() => percent("Reload chats")).toBeGreaterThan(0);
+  expect(await percent("Reload chats")).toBeLessThan(100);
   await expectVersions();
   releaseWorkspace();
   await expect(dialog).not.toBeVisible({ timeout: 15000 });
@@ -331,7 +349,7 @@ try {
   await expect(dialog).not.toBeVisible();
   if (errors.length) throw new Error(errors.join("\n"));
   console.log(
-    "Passed: restart stages, versions, admission lock, second attempt, rollback, reduced motion, desktop/mobile layout, host/client reload, and draft recovery without replay; no inference.",
+    "Passed: restart stages and their completeness, versions, admission lock, second attempt, rollback, reduced motion, desktop/mobile layout, host/client reload, and draft recovery without replay; no inference.",
   );
 } finally {
   releaseWorkspace?.();
