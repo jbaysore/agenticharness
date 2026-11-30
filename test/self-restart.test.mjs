@@ -461,11 +461,12 @@ test("automatic restart leaves a real Codex runner alive between Goal turns", as
     if (method === "config/read")
       return { config: { model_provider: "openai" } };
     if (method === "thread/start") return { thread: { id: "goal-session" } };
+    if (method === "turn/start") {
+      notify("turn/started", { turn: { id: "goal-turn" } });
+      return { turn: { id: "goal-turn" } };
+    }
     if (method === "thread/goal/set") {
-      setImmediate(() => {
-        notify("turn/started", { turn: { id: "goal-turn" } });
-        started.resolve();
-      });
+      setImmediate(started.resolve);
       return { goal: { status: params.status } };
     }
     assert.fail("Unexpected RPC: " + method);

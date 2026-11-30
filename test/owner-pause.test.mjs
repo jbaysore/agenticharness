@@ -272,11 +272,18 @@ for (const answer of [
     expected:
       "1) The command failed with a syntax error.\n2) Done.\n3) Update the branch to main",
   },
+  {
+    choice: "text",
+    reason: "release-23\nsecond line",
+    expected: "The owner provided:\nrelease-23\nsecond line",
+  },
 ]) {
   test(`Claude receives ${answer.choice} owner feedback in its SDK prompt`, async () => {
     const { store, controller, seen, prompts, systems, chat } = harness("claude");
     try {
-      await send(controller, chat, "claude-owner-pause-01", "Ship the release");
+      const textPause = answer.choice === "text";
+      await send(controller, chat, "claude-owner-pause-01",
+        textPause ? "Need the code" : "Ship the release");
       if (answer.choice === "typed")
         await send(controller, chat, "claude-owner-answer-01", answer.expected);
       else {
@@ -294,7 +301,7 @@ for (const answer of [
         "The complete owner response must reach Claude",
       );
       assert.equal(prompt.split(answer.expected).length - 1, 1);
-      assert.match(prompt, /You asked the owner to:\n\nMerge the pull request/);
+      assert.ok(prompt.includes(`You asked the owner to:\n\n${textPause ? "Paste the release code." : STATEMENT}`));
       assert.match(systems[0], /Full Harness Goal \(binding objective\):\nShip the release/);
       const saved = store.conversation(chat.id);
       assert.equal(saved.sessions.claude.goal.objective, "Ship the release");

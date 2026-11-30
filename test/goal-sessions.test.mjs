@@ -14,6 +14,7 @@ import { claudeContent, claudeGoalContext } from "../src/providers/attachments.m
 import { GOAL_INSTRUCTIONS } from "../src/core/modes.mjs";
 import { WATCH_INSTRUCTIONS } from "../src/core/watch-tools.mjs";
 import { goalPlanTracker } from "../src/core/goal-progress.mjs";
+import { ownerAnswerPrompt } from "../src/core/owner-pause.mjs";
 
 const deferred = () => Promise.withResolvers();
 const flush = async () => {
@@ -128,6 +129,8 @@ test("a user pause arriving before turn/start returns still interrupts that turn
     f.notify("turn/completed", { turn: { id: "late-start", status: "interrupted" } });
     assert.equal((await f.run).status, "cancelled");
     assert.equal(acknowledged, true);
+    assert.equal(f.calls.some((c) =>
+      c.method === "thread/goal/set" && c.params.status === "active"), false);
   } finally { f.rpc.close(); await f.run.catch(() => {}); }
 });
 
@@ -212,12 +215,16 @@ function codexFixture(extra = {}, savedGoal = "active") {
     states = [],
     started = deferred();
   let closes = 0,
-    settled = false;
-  const notify = (method, params) =>
+    settled = false,
+    nativeTurnOpen = false;
+  const notify = (method, params) => {
+    if (method === "turn/started") nativeTurnOpen = true;
+    if (method === "turn/completed") nativeTurnOpen = false;
     rpc.emit("notification", {
       method,
       params: { threadId: "native-goal", ...params },
     });
+  };
   rpc.close = () => {
     if (rpc.closed) return;
     closes++;
@@ -247,13 +254,17 @@ function codexFixture(extra = {}, savedGoal = "active") {
     if (method === "thread/goal/set") {
       if (params.status === "active")
         setImmediate(() => {
-          notify("turn/started", { turn: { id: "turn-1" } });
+          if (!nativeTurnOpen)
+            notify("turn/started", {
+              turn: { id: calls.some((call) => call.method === "turn/start") ? "turn-2" : "turn-1" },
+            });
           started.resolve();
         });
       return { goal: { status: params.status } };
     }
     if (method === "turn/start") {
-      started.resolve();
+      notify("turn/started", { turn: { id: "turn-1" } });
+      if ((extra.mode ?? "goal") !== "goal") started.resolve();
       return { turn: { id: "turn-1" } };
     }
     if (method === "turn/interrupt") return {};
@@ -470,10 +481,7 @@ test("Codex keeps its Goal session open across long continuation gaps", async (t
     const resumed = f.calls.find((c) => c.method === "thread/goal/set");
     assert.equal(resumed.params.status, "active");
     assert.equal(Object.hasOwn(resumed.params, "objective"), false);
-    assert.equal(
-      f.calls.some((c) => c.method === "turn/start"),
-      false,
-    );
+    assert.equal(f.calls.filter((c) => c.method === "turn/start").length, 1);
     assert.equal(
       f.calls.some((c) => c.method === "turn/interrupt"),
       false,
@@ -1095,6 +1103,146 @@ test("Codex resumes a paused native Goal without replacing its objective", async
     assert.equal(Object.hasOwn(set.params, "objective"), false);
   } finally {
     f.abort.abort();
+    f.rpc.close();
+    await f.run.catch(() => {});
+  }
+});
+
+for (const [kind, text] of [
+  ["a pasted owner answer", ownerAnswerPrompt("Paste the result.", {
+    choice: "text",
+    reason: "release-23\nsecond line",
+  })],
+  ["an ordinary follow-up", "Continue with the staging branch.\nCheck the screenshot."],
+]) {
+  test(`Codex submits ${kind} before reactivating a saved Goal`, async () => {
+    const image = join(process.cwd(), "fixture.png");
+    let accepted = 0;
+    const f = codexFixture({
+      continuing: false,
+      resumeGoal: true,
+      goalObjective: "Saved objective",
+      text,
+      attachments: [{ type: "image/png", path: image }],
+      promptAccepted: () => { accepted++; },
+    }, "paused");
+    const call = f.rpc.call;
+    f.rpc.call = (method, params) => {
+      if (method === "thread/goal/set" && params.status === "active")
+        assert.equal(accepted, 1);
+      return call(method, params);
+    };
+    try {
+      await f.started;
+      const turns = f.calls.filter((entry) => entry.method === "turn/start");
+      assert.equal(turns.length, 1);
+      assert.deepEqual(turns[0].params.input, [
+        { type: "text", text },
+        { type: "localImage", path: image },
+      ]);
+      const activation = f.calls.find((entry) => entry.method === "thread/goal/set");
+      assert.ok(f.calls.indexOf(turns[0]) < f.calls.indexOf(activation));
+      assert.equal(activation.params.status, "active");
+      assert.equal(Object.hasOwn(activation.params, "objective"), false);
+      const resumed = f.calls.find((entry) => entry.method === "thread/resume");
+      assert.match(resumed.params.developerInstructions, /Full Harness goal:\nSaved objective/);
+    } finally {
+      f.rpc.close();
+      await f.run.catch(() => {});
+    }
+  });
+}
+
+test("a fast Codex input turn keeps the paused Goal alive until activation", async () => {
+  const f = codexFixture({ continuing: false, resumeGoal: true }, "paused");
+  const activation = deferred(),
+    requested = deferred();
+  const call = f.rpc.call;
+  f.rpc.call = async (method, params) => {
+    if (method === "turn/start") {
+      const response = await call(method, params);
+      f.notify("turn/completed", { turn: { id: response.turn.id, status: "completed" } });
+      return response;
+    }
+    if (method === "thread/goal/set" && params.status === "active") {
+      requested.resolve();
+      await activation.promise;
+    }
+    return call(method, params);
+  };
+  try {
+    await Promise.race([
+      requested.promise,
+      f.run.then(() => assert.fail("The Goal ended before activation")),
+    ]);
+    assert.equal(f.settled, false);
+    activation.resolve();
+    await f.started;
+    assert.equal(f.settled, false);
+    f.notify("thread/goal/updated", { goal: { status: "complete" } });
+    f.notify("turn/completed", { turn: { id: "turn-2", status: "completed" } });
+    assert.equal((await f.run).status, "completed");
+  } finally {
+    activation.resolve();
+    f.rpc.close();
+    await f.run.catch(() => {});
+  }
+});
+
+test("Codex leaves a paused Goal paused when turn/start rejects the message", async () => {
+  let accepted = false;
+  const f = codexFixture({
+    continuing: false,
+    resumeGoal: true,
+    promptAccepted: () => { accepted = true; },
+  }, "paused");
+  const call = f.rpc.call;
+  f.rpc.call = async (method, params) => {
+    if (method === "turn/start") throw new Error("Input refused");
+    return call(method, params);
+  };
+  await assert.rejects(f.run, /Input refused/);
+  assert.equal(accepted, false);
+  assert.deepEqual(f.states, ["paused"]);
+  assert.equal(f.calls.some((entry) => entry.method === "thread/goal/set"), false);
+});
+
+test("an owner park interrupts immediately and pauses after in-flight activation", async () => {
+  let parked = false;
+  const f = codexFixture({
+    continuing: false,
+    resumeGoal: true,
+    ownerParked: () => { parked = true; },
+  }, "paused");
+  const activation = deferred(),
+    requested = deferred();
+  const call = f.rpc.call;
+  f.rpc.call = (method, params) => {
+    if (method === "thread/goal/set" && params.status === "active") {
+      requested.resolve();
+      return activation.promise;
+    }
+    return call(method, params);
+  };
+  const pauseRequested = () => f.calls.some((entry) =>
+    entry.method === "thread/goal/set" && entry.params.status === "paused");
+  try {
+    await Promise.race([
+      requested.promise,
+      f.run.then(() => assert.fail("The Goal ended before activation")),
+    ]);
+    f.abort.abort({ kind: "owner-pause" });
+    assert.ok(f.calls.some((entry) => entry.method === "turn/interrupt"));
+    assert.equal(pauseRequested(), false);
+    f.notify("turn/completed", { turn: { id: "turn-1", status: "cancelled" } });
+    assert.equal(parked, false);
+    activation.resolve({ goal: { status: "active" } });
+    assert.equal((await f.run).status, "cancelled");
+    assert.ok(pauseRequested());
+    assert.equal(parked, true);
+    assert.equal(f.states.at(-1), "paused");
+  } finally {
+    activation.resolve({ goal: { status: "active" } });
     f.rpc.close();
     await f.run.catch(() => {});
   }

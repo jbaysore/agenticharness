@@ -356,19 +356,20 @@ export async function runCodex(ctx, { open = openCodex, setupTimeoutMs = 180_000
     // A steer waits here until the open turn can be interrupted.
     steerHold = null;
   const steers = [];
+  const goal = ctx.mode === "goal";
   // A goal runs turn after turn until Codex marks it met, blocked or paused.
   let goalStatus =
-      ctx.mode === "goal" ? "unknown" : (ctx.session?.goal?.status ?? null),
+      goal ? "unknown" : (ctx.session?.goal?.status ?? null),
     goalVersion = 0,
+    awaitingGoalActivation = goal,
+    goalActivation,
     reportedGoalStatus,
     turnOpen = false,
     completedTurn = null,
-    onTurnStarted,
     pauseAcknowledged = false,
     // A native pause request is in flight; parking waits for its answer.
     pauseInFlight = false,
     cancelling;
-  const goal = ctx.mode === "goal";
   const hasRunningGoal = goal || (goalStatus !== null && !goalStopped(goalStatus));
   const userGoalPause = () => ctx.signal.reason?.kind === "user-pause" && hasRunningGoal;
   const done = new Promise((resolve, reject) => {
@@ -391,8 +392,8 @@ export async function runCodex(ctx, { open = openCodex, setupTimeoutMs = 180_000
     if (
       !ctx.signal.aborted &&
       completedTurn.status === "completed" &&
-      (goal || goalStatus === "active") &&
-      !goalStopped(goalStatus)
+      (awaitingGoalActivation ||
+        ((goal || goalStatus === "active") && !goalStopped(goalStatus)))
     )
       return;
     const parking = ctx.signal.reason?.kind;
@@ -401,7 +402,6 @@ export async function runCodex(ctx, { open = openCodex, setupTimeoutMs = 180_000
     if (
       (parking === "watch-yield" || parking === "owner-pause") &&
       goal &&
-      !goalStopped(goalStatus) &&
       pauseInFlight &&
       !rpc.closed
     )
@@ -409,7 +409,7 @@ export async function runCodex(ctx, { open = openCodex, setupTimeoutMs = 180_000
     finished = true;
     if (
       (parking === "watch-yield" || parking === "owner-pause") &&
-      ((!goal && goalStatus === null) || goalStopped(goalStatus))
+      ((!goal && goalStatus === null) || pauseAcknowledged)
     ) {
       if (parking === "watch-yield") ctx.watchParked?.();
       else ctx.ownerParked?.();
@@ -427,14 +427,6 @@ export async function runCodex(ctx, { open = openCodex, setupTimeoutMs = 180_000
     goalStatus = next;
     finishCompleted();
   };
-  const nextTurn = (ms) =>
-    new Promise((resolve) => {
-      const timer = setTimeout(() => resolve(false), ms);
-      onTurnStarted = () => {
-        clearTimeout(timer);
-        resolve(true);
-      };
-    });
   // One app-server turn takes one input. Steering interrupts that turn and
   // starts the next on the same thread, so the session stays open. Stop uses
   // the abort signal; this path does not.
@@ -485,9 +477,13 @@ export async function runCodex(ctx, { open = openCodex, setupTimeoutMs = 180_000
         return;
       }
       const requests = [];
+      const pauseGoal = () => rpc.call("thread/goal/set",
+        { threadId, status: "paused", origin: "user" }, userGoalPause() ? 120000 : 5000);
       if (hasRunningGoal) pauseInFlight = true;
-      if (hasRunningGoal) requests.push(rpc.call("thread/goal/set",
-        { threadId, status: "paused", origin: "user" }, userGoalPause() ? 120000 : 5000)
+      // Send the interrupt immediately, but let an in-flight activation finish
+      // before pausing so it cannot subsequently reactivate the Goal.
+      if (hasRunningGoal) requests.push(
+        (goalActivation ? goalActivation.catch(() => {}).then(pauseGoal) : pauseGoal())
         .catch(async (error) => {
           if (!userGoalPause()) throw error;
           const state = await rpc.call("thread/goal/get", { threadId }, 120000);
@@ -618,7 +614,6 @@ export async function runCodex(ctx, { open = openCodex, setupTimeoutMs = 180_000
       turnId = p.turn.id;
       turnOpen = true;
       completedTurn = null;
-      onTurnStarted?.();
       ctx.emit("nativeTurn", { id: turnId });
       pumpSteer();
       if (ctx.signal.aborted) { cancelling = null; void cancel(); }
@@ -767,7 +762,8 @@ export async function runCodex(ctx, { open = openCodex, setupTimeoutMs = 180_000
       ...codexExecutionPolicy(ctx.mode, ctx.permissions),
       developerInstructions: goal
         ? [ctx.instructions, ctx.addendum, ctx.handoff,
-            fullGoalObjective?.length > 4000 ? `Full Harness goal:\n${fullGoalObjective}` : ""]
+            fullGoalObjective && (fullGoalObjective !== ctx.text || fullGoalObjective.length > 4000)
+              ? `Full Harness goal:\n${fullGoalObjective}` : ""]
             .filter(Boolean).join("\n\n")
         : ctx.instructions,
       config: {
@@ -801,7 +797,8 @@ export async function runCodex(ctx, { open = openCodex, setupTimeoutMs = 180_000
         ctx.goalObjective = fullGoalObjective;
       }
     }
-    if (!response)
+    const freshThread = !response;
+    if (freshThread)
       response = await setupCall("thread/start", {
         ...options,
         allowProviderModelFallback: false,
@@ -834,63 +831,53 @@ export async function runCodex(ctx, { open = openCodex, setupTimeoutMs = 180_000
     });
     if (ctx.signal.aborted)
       throw new Error("Cancelled before the turn started");
-    // Setting a goal can start its first turn; start one only if it did not.
-    let started = false;
-    if (goal && !ctx.startGoal) {
-      const soon = nextTurn(2000);
-      const version = goalVersion;
-      const { goal: set } = await rpc.call("thread/goal/set", {
-        threadId,
-        // A permission continuation or a resume reactivates this same paused
-        // native Goal without replacing its objective or resetting its budget.
-        // A resumed Goal that Codex no longer has is set again from Harness's copy.
-        ...(!ctx.continuing &&
-          (!ctx.resumeGoal ||
-            (goalStatus === "cleared" && ctx.goalObjective)) && {
-            objective: nativeGoalObjective,
-          }),
-        status: "active",
-        origin: "user",
-      });
-      if (version === goalVersion) updateGoal(set.status, set.objective);
-      started = await soon;
-    }
-    if (!started) {
-      turnOpen = true;
-      completedTurn = null;
-      const start = await rpc.call("turn/start", {
-        threadId,
-        model: ctx.model,
-        effort: ctx.effort || undefined,
-        serviceTierForTurn: "default",
-        collaborationMode: {
-          mode: codexCollaboration(ctx.mode),
-          settings: {
-            model: ctx.model,
-            reasoning_effort: ctx.effort || null,
-            developer_instructions: null,
-          },
+    // Activating a Goal can start a turn with no input. Submit the message
+    // first so an owner answer or follow-up reaches the thread before it runs.
+    const versionBeforeInput = goalVersion;
+    turnOpen = true;
+    completedTurn = null;
+    const start = await rpc.call("turn/start", {
+      threadId,
+      model: ctx.model,
+      effort: ctx.effort || undefined,
+      serviceTierForTurn: "default",
+      collaborationMode: {
+        mode: codexCollaboration(ctx.mode),
+        settings: {
+          model: ctx.model,
+          reasoning_effort: ctx.effort || null,
+          developer_instructions: null,
         },
-        input: codexInput(ctx),
-      });
-      turnId = start.turn.id;
-      ctx.promptAccepted?.();
-      if (ctx.signal.aborted) { cancelling = null; await cancel(); return await done; }
-    }
-    if (goal && ctx.startGoal) {
-      // A resumed Plan session must first receive Default collaboration mode.
-      // Setting the goal earlier could auto-start another turn in Plan mode.
-      if (ctx.signal.aborted)
-        throw new Error("Cancelled before the goal started");
+      },
+      input: codexInput(ctx),
+    });
+    turnId ??= start.turn.id;
+    ctx.promptAccepted?.();
+    if (ctx.signal.aborted) { cancelling = null; await cancel(); return await done; }
+    if (goal && !finished && (versionBeforeInput === goalVersion || !goalStopped(goalStatus))) {
+      // Resuming an existing Goal leaves its objective and budget alone.
+      const setObjective =
+        freshThread || ctx.startGoal || goalStatus === "cleared" ||
+        (!ctx.continuing && !ctx.resumeGoal);
       const version = goalVersion;
-      const { goal: set } = await rpc.call("thread/goal/set", {
+      goalActivation = rpc.call("thread/goal/set", {
         threadId,
-        objective: nativeGoalObjective,
+        ...(setObjective && { objective: nativeGoalObjective }),
         status: "active",
         origin: "user",
       });
-      if (version === goalVersion) updateGoal(set.status, set.objective);
+      try {
+        const { goal: set } = await goalActivation;
+        if (version === goalVersion && !ctx.signal.aborted)
+          updateGoal(set.status, set.objective);
+      } catch (error) {
+        if (!ctx.signal.aborted) throw error;
+      } finally {
+        goalActivation = null;
+      }
     }
+    awaitingGoalActivation = false;
+    finishCompleted();
     timer = setInterval(async () => {
       if (polling || finished || rpc.closed) return;
       polling = true;
