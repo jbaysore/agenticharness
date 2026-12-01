@@ -642,7 +642,7 @@ test("reopening flags a latest startup usage failure and leaves dismissed, cance
   const dir = await mkdtemp(join(tmpdir(), "harness-startup-usage-")),
     path = join(dir, "workspace.sqlite"),
     reason =
-      "Included Codex usage is exhausted. Wait for the provider to restore it.";
+      "You’ve hit your usage limit. Try again at 6:15 PM.";
   let db = new Store(path);
   try {
     const project = db.addProject("Startup usage", dir);

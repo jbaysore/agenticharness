@@ -3,7 +3,8 @@
 export function isUsageExhausted(reason) {
   return (
     typeof reason === "string" &&
-    /exhausted|usage limit has been reached|usage boundary/i.test(reason)
+    (/exhausted|usage limit has been reached|usage boundary/i.test(reason) ||
+      /^you['’]ve hit your usage limit\b/i.test(reason))
   );
 }
 

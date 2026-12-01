@@ -1220,9 +1220,11 @@ test("a startup usage rejection flags the chat before any work", async () => {
       mode: "goal",
     });
   controller.providers = [{ id: "codex", models: [{ id: "m", efforts: [] }] }];
+  const responseError =
+    "You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 6:15 PM.";
   controller.runners.codex = async () => ({
     status: "failed",
-    error: "Included Codex quota is exhausted.",
+    error: responseError,
   });
   try {
     const run = controller.send(chat.id, {
@@ -1234,10 +1236,8 @@ test("a startup usage rejection flags the chat before any work", async () => {
     await controller.active.get(chat.id).task;
     const stopped = store.conversation(chat.id);
     assert.equal(store.run(run.id).status, "failed");
-    assert.equal(
-      stopped.usage_stopped_reason,
-      "Included Codex quota is exhausted.",
-    );
+    assert.equal(stopped.usage_stopped_reason, responseError);
+    assert.equal(stopped.usage_stopped_run_id, run.id);
     assert.equal(stopped.sessions.codex.goal.status, "usageLimited");
     assert.equal(
       stopped.sessions.codex.goal.objective,
