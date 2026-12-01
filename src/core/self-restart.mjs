@@ -12,7 +12,7 @@ import { join, resolve, dirname } from "node:path";
 import { fork, execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
-import { backup } from "node:sqlite";
+import { backup, DatabaseSync } from "node:sqlite";
 import { git } from "./repository.mjs";
 import { subscriptionEnvironment } from "../security/environment.mjs";
 import {
@@ -159,6 +159,8 @@ export class SelfRestart {
     shutdown,
     prepare = prepareRuntime,
     handoff = startRestartHelper,
+    copySnapshot = backup,
+    diagnostics,
     idleMs = 5000,
   }) {
     Object.assign(this, {
@@ -172,6 +174,8 @@ export class SelfRestart {
       shutdown,
       prepare,
       handoff,
+      copySnapshot,
+      diagnostics,
       idleMs,
     });
     this.writes = Promise.resolve();
@@ -248,6 +252,7 @@ export class SelfRestart {
       ? {
           id: request.id,
           target: request.target,
+          hostInstance: this.runtime.instanceId,
           activeRevision: this.state.active?.revision ?? this.revision,
           status: request.status,
           gated: this.gated,
@@ -427,12 +432,15 @@ export class SelfRestart {
         if (this.stopped) return;
         const gateReleased = this.gated;
         this.gated = false;
+        const snapshot = this.snapshotPath(this.state.request.id);
+        const hasHandoff = !!this.state.handoff;
         this.state.request.status = "failed";
         this.state.request.error = error.message;
         delete this.state.handoff;
         if (gateReleased) this.publish();
         await this.save();
         if (!gateReleased) this.publish();
+        if (!hasHandoff) await this.discardSnapshot(snapshot);
       })
       .finally(() => {
         this.ticking = null;
@@ -442,6 +450,30 @@ export class SelfRestart {
       console.error("Self restart: " + error.message),
     );
     return this.ticking;
+  }
+  snapshotPath(id) {
+    return join(this.dataDir, "self-restart-" + id + ".sqlite");
+  }
+  async discardSnapshot(snapshot) {
+    await rm(snapshot, { force: true }).catch((error) =>
+      console.error("Self restart snapshot cleanup: " + error.message),
+    );
+  }
+  async backupSnapshot(requestId, snapshot, phase, options = {}) {
+    const started = performance.now();
+    let outcome = "failed";
+    try {
+      await this.copySnapshot(this.store.db, snapshot, options);
+      outcome = "ready";
+    } finally {
+      this.diagnostics?.record({
+        type: "restart",
+        requestId,
+        phase,
+        outcome,
+        elapsedMs: Math.round(performance.now() - started),
+      });
+    }
   }
   async advance() {
     const request = this.state.request,
@@ -518,32 +550,66 @@ export class SelfRestart {
     if (Date.now() - this.idleSince < this.idleMs)
       return waitForIdle.call(this);
     const changed = await this.sourceReady(target);
+    if (this.stopped) return;
     if (request.target !== target || changed)
       return wait([changed ?? "A newer delivery is being prepared"]);
-    // Synchronous gate + second check closes the admission race with a new turn.
-    this.gated = true;
-    if (this.blockers().length) {
-      this.gated = false;
-      return wait(this.blockers());
+    const snapshot = this.snapshotPath(request.id);
+    const attempt = request.id + ":" + target;
+    let observer, before, reused = false;
+    try {
+      if (this.snapshotAttempt !== attempt && !this.blockers().length) {
+        this.snapshotAttempt = attempt;
+        try {
+          observer = new DatabaseSync(this.store.db.location(), { readOnly: true });
+          // This connection sees commits from both the Store and other writers.
+          before = observer.prepare("PRAGMA data_version").get().data_version;
+          await this.backupSnapshot(request.id, snapshot, "online-backup");
+        } catch {
+          before = undefined;
+        }
+        if (this.stopped) return;
+        const sourceBlock = await this.sourceReady(target);
+        if (this.stopped) return;
+        if (request.target !== target || sourceBlock)
+          return wait([sourceBlock ?? "A newer delivery is being prepared"]);
+      }
+      if (this.stopped) return;
+      // Check blockers and freshness synchronously under the admission lock.
+      // Publishing the lock itself writes a restart event, so check first.
+      this.gated = true;
+      const finalBlockers = this.blockers();
+      if (finalBlockers.length) {
+        this.gated = false;
+        return wait(finalBlockers);
+      }
+      if (before !== undefined) {
+        try {
+          reused = observer.prepare("PRAGMA data_version").get().data_version === before;
+        } catch {
+          // An unavailable freshness check requires a fresh, locked copy.
+        }
+      }
+    } finally {
+      observer?.close();
+      if (!this.gated) await this.discardSnapshot(snapshot);
     }
+    const lockedAt = Date.now();
     this.progress = 0;
     this.publish();
-    const snapshot = join(
-      this.dataDir,
-      "self-restart-" + request.id + ".sqlite",
-    );
-    // Copying pages is most of the step; starting the helper finishes it.
-    await backup(this.store.db, snapshot, {
-      progress: ({ totalPages, remainingPages }) => {
-        const percent = totalPages
-          ? Math.floor((85 * (totalPages - remainingPages)) / totalPages)
-          : 85;
-        if (percent - this.progress >= 5) {
-          this.progress = percent;
-          this.publish();
-        }
-      },
-    });
+    // The existing gated path also covers a failed or invalidated online copy.
+    if (!reused) {
+      await this.backupSnapshot(request.id, snapshot, "locked-backup", {
+        progress: ({ totalPages, remainingPages }) => {
+          const percent = totalPages
+            ? Math.floor((85 * (totalPages - remainingPages)) / totalPages)
+            : 85;
+          if (percent - this.progress >= 5) {
+            this.progress = percent;
+            this.publish();
+          }
+        },
+      });
+    }
     this.progress = 85;
     this.publish();
     const helper = await this.handoff({
@@ -565,13 +631,18 @@ export class SelfRestart {
     if (finalSourceBlock || finalBlockers.length || this.stopped) {
       helper.cancel?.();
       this.gated = false;
-      if (!this.stopped)
-        return wait(finalSourceBlock ? [finalSourceBlock] : finalBlockers, true);
+      try {
+        if (!this.stopped)
+          await wait(finalSourceBlock ? [finalSourceBlock] : finalBlockers, true);
+      } finally {
+        await this.discardSnapshot(snapshot);
+      }
       return;
     }
     this.state.previous = this.fallback;
     this.state.handoff = {
       pid: helper.pid,
+      lockedAt,
       deadline: Date.now() + 120000,
       requestId: request.id,
       oldPid: this.runtime.pid,
@@ -613,9 +684,18 @@ export class SelfRestart {
       throw new Error("Invalid restart activation");
     this.state.active = { root: this.root, revision: this.revision };
     this.state.request.status = "updated";
+    const lockedAt = this.state.handoff?.lockedAt;
     delete this.state.handoff;
     await this.save();
     this.gated = false;
+    if (Number.isFinite(lockedAt)) {
+      this.diagnostics?.record({
+        type: "restart",
+        requestId,
+        phase: "lock-to-activation",
+        elapsedMs: Date.now() - lockedAt,
+      });
+    }
     delete process.env.HARNESS_RESTART_REQUEST;
     this.publish();
     await this.prune();

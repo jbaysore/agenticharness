@@ -1275,6 +1275,7 @@ export async function createHarness({
       controller,
       terminals,
       runtime,
+      diagnostics,
       jobs: () => inflightWrites,
       shutdown: async () => {
         await close();

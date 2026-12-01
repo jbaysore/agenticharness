@@ -29,7 +29,7 @@ const restartMessages = {
   waiting: "The update will wait until Harness can restart safely.",
   failed: "Harness stopped applying the update. Your workspace is reopening.",
 };
-function readPending() {
+export function readPendingRestart() {
   try {
     const saved = JSON.parse(sessionStorage.getItem(storageKey));
     if (!saved?.id || !["restarting", "recovering", "waiting", "failed"].includes(saved.status))
@@ -160,17 +160,19 @@ function RestartDialog({ pending }) {
 
 // A per-tab marker keeps the dialog visible across the client reload. A status
 // event alone cannot dismiss it: the new client and its workspace must be ready.
-export function useRestartProgress({ restart, ready, ensureReady }) {
-  const [pending, setPending] = useState(readPending);
+export function useRestartProgress({ restart, ready, ensureReady, onDismiss }) {
+  const [pending, setPending] = useState(readPendingRestart);
   const marker = useRef(pending);
   const updatePending = useCallback((next) => {
     marker.current = next;
     savePending(next);
     setPending(next);
   }, []);
-  const { id, status, gated, activeRevision, target, progress } = restart ?? {};
+  const { id, status, gated, activeRevision, target, progress, hostInstance } = restart ?? {};
   const check = useRef(ensureReady);
   check.current = ensureReady;
+  const dismiss = useRef(onDismiss);
+  dismiss.current = onDismiss;
   useLayoutEffect(() => {
     if (!id) return;
     const previous = marker.current?.id === id ? marker.current : null;
@@ -184,6 +186,8 @@ export function useRestartProgress({ restart, ready, ensureReady }) {
       updatePending({
         ...previous,
         ...versions,
+        openedAt: previous?.openedAt ?? Date.now(),
+        hostInstance: previous?.hostInstance ?? hostInstance,
         status: status === "recovering" ? "recovering" : "restarting",
         phase: phase === "restart" && previous?.phase === "reload" ? "reload" : phase,
         percents: phase === "backup"
@@ -199,7 +203,7 @@ export function useRestartProgress({ restart, ready, ensureReady }) {
         status: previous.phase === "backup" ? "failed" : "recovering",
       });
     }
-  }, [id, status, gated, activeRevision, target, progress, updatePending]);
+  }, [id, status, gated, activeRevision, target, progress, hostInstance, updatePending]);
   useEffect(() => {
     if (!pending) return;
     let cancelled = false,
@@ -219,7 +223,7 @@ export function useRestartProgress({ restart, ready, ensureReady }) {
         const value = current();
         if (!value) return;
         if (value.phase === "backup") {
-          if (health.reachable && health.instanceId && health.instanceId !== value.hostInstance)
+          if (health.reachable && health.instanceId && !value.hostInstance)
             updatePending({ ...value, hostInstance: health.instanceId });
           return;
         }
@@ -236,12 +240,24 @@ export function useRestartProgress({ restart, ready, ensureReady }) {
         const percents = raisePercent(value.percents, "reload", reloadPercent(done, total));
         if (percents !== value.percents) updatePending({ ...value, percents });
       },
+      verifiedHost(host) {
+        const value = current();
+        if (value) updatePending({
+          ...value, phase: "reload",
+          verifiedHost: { instanceId: host.instanceId, build: host.build, revision: host.revision },
+        });
+      },
     };
     const poll = async () => {
       try {
-        if (await check.current(workspaceLoading, ready, report)) {
+        if (await check.current(workspaceLoading, ready, report, current())) {
           if (cancelled) return;
+          const value = current();
+          if (Number.isFinite(value?.openedAt)) performance.mark("harness:restart-modal-dismissed", {
+            detail: { requestId: value.id, elapsedMs: Date.now() - value.openedAt },
+          });
           updatePending(null);
+          dismiss.current?.();
           return;
         }
       } catch {

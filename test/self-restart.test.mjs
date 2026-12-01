@@ -20,7 +20,7 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { setImmediate as nextTick } from "node:timers/promises";
 import { runCodex } from "../src/providers/codex.mjs";
-import { backup } from "node:sqlite";
+import { backup, DatabaseSync } from "node:sqlite";
 import { Store } from "../src/core/store.mjs";
 import { Controller } from "../src/core/controller.mjs";
 import { Terminals } from "../src/core/terminals.mjs";
@@ -299,6 +299,89 @@ test("restart status publishes the admission lock before handoff finishes and it
   } finally {
     release.resolve();
     await tick;
+    await f.close();
+  }
+});
+
+test("a quiet restart copies the database while work is still admitted", async () => {
+  const f = await fixture();
+  const phases = [];
+  f.coordinator.copySnapshot = async (...args) => {
+    phases.push(f.coordinator.gated);
+    assert.doesNotThrow(() => f.coordinator.assertAdmission());
+    return backup(...args);
+  };
+  try {
+    await f.coordinator.request(f.source, "default");
+    await f.coordinator.tick();
+    assert.deepEqual(phases, [false]);
+    assert.equal(f.handoffs.length, 1);
+    assert.equal(f.stopped, true);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a write after the online copy makes restart take a fresh snapshot", async () => {
+  const f = await fixture();
+  const phases = [];
+  f.coordinator.copySnapshot = async (...args) => {
+    phases.push(f.coordinator.gated);
+    const pages = await backup(...args);
+    if (!f.coordinator.gated) f.store.setting("late-write", "kept");
+    return pages;
+  };
+  try {
+    await f.coordinator.request(f.source, "default");
+    await f.coordinator.tick();
+    assert.deepEqual(phases, [false, true]);
+    const snapshot = new DatabaseSync(f.handoffs[0].snapshot, { readOnly: true });
+    try {
+      assert.equal(snapshot.prepare("SELECT value FROM settings WHERE key = ?").get("late-write").value,
+        JSON.stringify("kept"));
+    } finally {
+      snapshot.close();
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+test("new work or a newer source revision abandons the online snapshot", async () => {
+  for (const change of ["work", "revision"]) {
+    const f = await fixture();
+    try {
+      const { id } = await f.coordinator.request(f.source, "default");
+      f.coordinator.copySnapshot = async (...args) => {
+        const pages = await backup(...args);
+        if (change === "work") f.jobs = 1;
+        else await f.bump();
+        return pages;
+      };
+      await f.coordinator.tick();
+      assert.equal(f.coordinator.gated, false);
+      assert.equal(f.handoffs.length, 0);
+      assert.ok(!(await readdir(f.dataDir)).includes("self-restart-" + id + ".sqlite"));
+    } finally {
+      await f.close();
+    }
+  }
+});
+
+test("an online copy failure falls back to a locked backup", async () => {
+  const f = await fixture();
+  const phases = [];
+  f.coordinator.copySnapshot = async (...args) => {
+    phases.push(f.coordinator.gated);
+    if (!f.coordinator.gated) throw new Error("online backup failed");
+    return backup(...args);
+  };
+  try {
+    await f.coordinator.request(f.source, "default");
+    await f.coordinator.tick();
+    assert.deepEqual(phases, [false, true]);
+    assert.equal(f.handoffs.length, 1);
+  } finally {
     await f.close();
   }
 });
@@ -946,7 +1029,26 @@ async function handoffFixture(f, kind) {
   f.store.updateConversation(f.chat.id, {
     sessions: { codex: { id: "keep-native" } },
   });
-  await backup(f.store.db, snapshot);
+  if (kind === "bad") {
+    f.coordinator.copySnapshot = async (db, path, options) => {
+      const pages = await backup(db, path, {
+        ...options,
+        rate: f.coordinator.gated ? 100 : 1,
+        progress(info) {
+          if (f.coordinator.gated) options?.progress?.(info);
+          else if (f.store.setting("sentinel") !== "latest accepted write")
+            f.store.setting("sentinel", "latest accepted write");
+        },
+      });
+      return pages;
+    };
+    await f.coordinator.request(f.source, "default");
+    await f.coordinator.tick();
+    assert.equal(f.store.setting("sentinel"), "latest accepted write");
+    await rename(f.handoffs[0].snapshot, snapshot);
+  } else {
+    await backup(f.store.db, snapshot);
+  }
   const state = {
     version: 1,
     source: f.coordinator.source,
@@ -1012,13 +1114,13 @@ test("failed candidate startup restores the private database snapshot and previo
     assert.equal(state.active.root, spec.fallback.root);
     assert.equal(current.health.revision, spec.fallback.revision);
     const saved = new Store(join(f.dataDir, "workspace.sqlite"));
-    assert.equal(saved.setting("sentinel"), "saved");
-    assert.ok(saved.setting("browser-sessions").paired);
-    assert.equal(
-      saved.conversation(f.chat.id).sessions.codex.id,
-      "keep-native",
-    );
-    saved.close();
+    try {
+      assert.equal(saved.setting("sentinel"), "latest accepted write");
+      assert.ok(saved.setting("browser-sessions").paired);
+      assert.equal(saved.conversation(f.chat.id).sessions.codex.id, "keep-native");
+    } finally {
+      saved.close();
+    }
   } finally {
     await f.close();
   }

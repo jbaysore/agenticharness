@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 const dataDir = await mkdtemp(join(tmpdir(), "harness-restart-browser-"));
 const client = resolve("dist/app.js"),
   original = await stat(client);
-let app, browser, releaseWorkspace;
+let app, browser, releaseWorkspace, releaseSecondary;
 const start = async (port = 0) => {
   const host = await createHarness({
     dataDir,
@@ -40,7 +40,8 @@ try {
     errors = [];
   let allowUse = true,
     delayWorkspace = false,
-    waitingLoads = 0;
+    waitingLoads = 0,
+    replacementRevision;
   const workspaceReady = new Promise((resolve) => {
     releaseWorkspace = resolve;
   });
@@ -50,7 +51,10 @@ try {
       const health = await response.json();
       await route.fulfill({
         response,
-        json: { ...health, acceptingWork: allowUse && health.acceptingWork },
+        json: {
+          ...health, acceptingWork: allowUse && health.acceptingWork,
+          revision: replacementRevision ?? health.revision,
+        },
       });
     } catch {
       await route.abort().catch(() => {});
@@ -66,7 +70,7 @@ try {
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(app.runtime.origin);
   await chooseModel(page, app.controller.providers, "codex", "fixture");
-  const input = page.getByLabel("Message your coding agent");
+  const input = page.locator(".chat-pane.focused").getByLabel("Message your coding agent");
   await input.fill("Create a fixture chat");
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   await expect(
@@ -114,6 +118,7 @@ try {
     gated: false,
     activeRevision: "3ab49d2".padEnd(40, "0"),
     target: "a17e645".padEnd(40, "0"),
+    hostInstance: app.runtime.instanceId,
     blockers: ["Unfinished or unconfirmed Goal sessions", "Open terminals"],
   };
   const gated = { ...waiting, gated: true, blockers: [] };
@@ -185,7 +190,8 @@ try {
   await expect(input).toBeFocused();
 
   // The same update can acquire the gate again while its phase is still waiting.
-  const sendButton = page.getByRole("button", { name: "Send message", exact: true });
+  const sendButton = page.locator(".chat-pane.focused")
+    .getByRole("button", { name: "Send message", exact: true });
   const bounds = await sendButton.boundingBox();
   allowUse = false;
   app.controller.event(null, null, "self-restart", gated);
@@ -244,6 +250,17 @@ try {
   expect(await percent("Back up workspace")).toBe(100);
   await expect(dialog.getByRole("status")).toContainText("Waiting to reconnect to Harness");
   const { port, instanceId } = app.runtime;
+  const secondary = app.store.createConversation({ projectId: goalChat.project_id, title: "Secondary fixture chat" });
+  await page.evaluate(({ primaryId, secondaryId }) => {
+    history.replaceState(null, "", "/?chat=" + [primaryId, secondaryId].join(","));
+  }, { primaryId: goalChat.id, secondaryId: secondary.id });
+  let secondaryRequested = false;
+  const secondaryReady = new Promise((resolve) => { releaseSecondary = resolve; });
+  await page.route("**/api/chats/" + secondary.id, async (route) => {
+    secondaryRequested = true;
+    await secondaryReady;
+    await route.continue().catch(() => {});
+  });
   const beforeBuild = await fetch(app.runtime.origin + "/health").then((r) =>
     r.json(),
   );
@@ -273,6 +290,7 @@ try {
   // Readiness of the host alone must not uncover a client still loading its
   // workspace. The session marker carries the modal across the actual reload.
   delayWorkspace = true;
+  replacementRevision = waiting.target;
   allowUse = true;
   await expect
     .poll(
@@ -291,6 +309,10 @@ try {
     )
     .toBe(false);
   await expect.poll(() => waitingLoads).toBeGreaterThan(0);
+  expect(await page.evaluate(() => {
+    const marker = JSON.parse(sessionStorage.getItem("harness.restart-progress.v1"));
+    return marker?.verifiedHost?.revision;
+  })).toBe(waiting.target);
   await expect(dialog).toBeVisible();
   await expect(currentStep()).toContainText("Reload chats");
   await expect(dialog.locator('[data-state="complete"]')).toHaveCount(2);
@@ -300,9 +322,18 @@ try {
   await expectVersions();
   releaseWorkspace();
   await expect(dialog).not.toBeVisible({ timeout: 15000 });
+  await expect.poll(() => secondaryRequested).toBe(true);
+  await expect(page.getByText("Loading chat…", { exact: true })).toBeVisible();
+  const modalMs = await page.evaluate(() =>
+    performance.getEntriesByName("harness:restart-modal-dismissed").at(-1)?.detail.elapsedMs,
+  );
+  expect(modalMs).toBeGreaterThan(0);
+  console.log(`Fixture restart modal visible for ${modalMs} ms (includes simulated downtime).`);
+  releaseSecondary();
+  await expect(page.getByText("Loading chat…", { exact: true })).not.toBeVisible();
   await expect(input).toHaveValue("Unsent draft survives a Harness update");
   await expect(attachment).toBeVisible();
-  const chat = app.store.conversations()[0];
+  const chat = app.store.conversation(goalChat.id);
   if (app.store.messages(chat.id).filter((m) => m.role === "user").length !== 1)
     throw new Error("A message was replayed during reconnect");
   allowUse = false;
@@ -353,6 +384,7 @@ try {
   );
 } finally {
   releaseWorkspace?.();
+  releaseSecondary?.();
   await browser?.close();
   await app?.close();
   await utimes(client, original.atime, original.mtime);

@@ -28,7 +28,7 @@ import { UsageGlance } from "./usage-glance.jsx";
 import { ClaudeResets } from "./claude-resets.jsx";
 import { ClaudeSignIn } from "./claude-sign-in.jsx";
 import { OpenRouterSettings } from "./openrouter-settings.jsx";
-import { useRestartProgress } from "./restart-progress.jsx";
+import { readPendingRestart, useRestartProgress } from "./restart-progress.jsx";
 import {
   activeChats,
   attentionCount,
@@ -331,10 +331,34 @@ function App() {
   }, [finishedUpdate]);
   const showRestartNotice =
     state.selfRestart && dismissedUpdate !== state.selfRestart.id;
+  const restartedWorkspace = useRef(null);
+  async function loadDeferredRestartChats() {
+    const loaded = restartedWorkspace.current;
+    if (!loaded || loaded.deferredStarted) return;
+    loaded.deferredStarted = true;
+    for (const id of loaded.deferred) {
+      while (tracked.current.has(id)) {
+        try {
+          await reload(id);
+          break;
+        } catch (error) {
+          if (error.status === 404) {
+            setView((previous) => {
+              const pane = previous.panes.find((item) => item.chatId === id);
+              return pane ? closePane(previous, pane.key, selectedProject) : previous;
+            });
+            break;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 2000));
+        }
+      }
+    }
+  }
   const restartProgress = useRestartProgress({
     restart: state.selfRestart,
     ready: ready && !needsPair,
     ensureReady: ensureRestartReady,
+    onDismiss: loadDeferredRestartChats,
   });
   const openChat = useCallback(
     async (id, beside = false) => {
@@ -428,6 +452,11 @@ function App() {
           await api("/api/pair", { code: fragment.get("pair") });
           history.replaceState({}, "", location.pathname + location.search);
         }
+        const marker = readPendingRestart();
+        const expectedHost = marker?.verifiedHost;
+        const bootHost = expectedHost ? await usableHost() : null;
+        const resumed = bootHost && bootHost.instanceId === expectedHost.instanceId &&
+          bootHost.build === expectedHost.build ? bootHost : null;
         const next = await refresh();
         if (ignore) return;
         lastEvent.current = next.lastEventId;
@@ -444,11 +473,11 @@ function App() {
                 ...(linked.length ? linked : saved.chats),
               ].join(","),
           );
-        const found = (
-          await Promise.all(
-            wanted.map((id) => api("/api/chats/" + id).catch(() => null)),
-          )
-        ).filter(Boolean);
+        const found = resumed
+          ? wanted.map((id) => next.conversations.find((chat) => chat.id === id)).filter(Boolean)
+          : (await Promise.all(
+              wanted.map((id) => api("/api/chats/" + id).catch(() => null)),
+            )).filter(Boolean);
         if (ignore) return;
         // Terminals are not in the address, so the saved arrangement brings them
         // back, unless the address names a different set of chats.
@@ -471,35 +500,35 @@ function App() {
                       : found.some((c) => c.id === item.chatId),
                 )
               : null;
-        if (rebuilt) {
-          found.forEach(admit);
-          setView(rebuilt);
-          const focus = focusedPane(rebuilt);
-          setSelectedProject(
-            folderOfChat(found.find((c) => c.id === focus.chatId)) ??
-              (focus.projectId ||
-                next.projects.find((p) => !p.scratch)?.id ||
-                NO_DIRECTORY),
-          );
-        } else if (found.length) {
-          found.forEach(admit);
-          // A reload returns to the pane that had focus; a link to other chats does not.
-          const remembered =
-            !linked.length || linked.join() === saved.chats.join()
-              ? saved.chats[saved.focused]
-              : linked[0];
-          const restored = initialPanes(
+        // A reload returns to the pane that had focus; a link to other chats does not.
+        const remembered =
+          !linked.length || linked.join() === saved.chats.join()
+            ? saved.chats[saved.focused]
+            : linked[0];
+        const restored = rebuilt ?? (found.length ? initialPanes(
             found.map((c) => c.id),
             Math.max(
               0,
               found.findIndex((c) => c.id === remembered),
             ),
-          );
+          ) : null);
+        const focus = restored && focusedPane(restored);
+        if (resumed) {
+          const primary = focus?.chatId ? await api("/api/chats/" + focus.chatId) : null;
+          if (ignore) return;
+          if (primary) admit(primary);
+          const deferred = found.map((chat) => chat.id).filter((id) => id !== primary?.id);
+          for (const id of deferred) tracked.current.add(id);
+          restartedWorkspace.current = { ...resumed, requestId: marker.id, deferred };
+          build.current = resumed.build;
+        } else {
+          found.forEach(admit);
+        }
+        if (restored) {
           setView(restored);
           setSelectedProject(
-            folderOfChat(
-              found.find((c) => c.id === focusedPane(restored).chatId),
-            ),
+            folderOfChat(found.find((c) => c.id === focus.chatId)) ??
+              (focus.projectId || next.projects.find((p) => !p.scratch)?.id || NO_DIRECTORY),
           );
         }
         setOnline(true);
@@ -551,7 +580,7 @@ function App() {
   async function usableHost() {
     return usableHealth(await hostHealth());
   }
-  async function checkBuild(onVerifiedBuild, onHealth) {
+  async function checkBuild(onVerifiedBuild, onHealth, restart) {
     const health = await hostHealth();
     onHealth?.(health);
     const first = usableHealth(health);
@@ -562,6 +591,14 @@ function App() {
       return first;
     }
     if (build.current === latest) return first;
+    if (restart?.status === "restarting" && restart.hostInstance &&
+        first.instanceId && first.instanceId !== restart.hostInstance &&
+        restart.target && first.revision === restart.target &&
+        first.ready === true && first.acceptingWork === true) {
+      onVerifiedBuild?.(first);
+      location.reload();
+      return null;
+    }
     await new Promise((resolve) => setTimeout(resolve, 3000));
     const second = await usableHost();
     if (second?.instanceId === first.instanceId && second.build === latest) {
@@ -572,10 +609,20 @@ function App() {
   }
   // Reloading counts the verified host, this client, the workspace, each open
   // chat and the final host check, in that order.
-  async function ensureRestartReady(onWorkspaceLoading, clientReady, report = {}) {
-    const host = await checkBuild(onWorkspaceLoading, report.health);
+  async function ensureRestartReady(onWorkspaceLoading, clientReady, report = {}, restart) {
+    const host = await checkBuild((verified) => {
+      if (verified) report.verifiedHost?.(verified);
+      else onWorkspaceLoading();
+    }, report.health, restart);
     if (!host) return false;
     onWorkspaceLoading();
+    const loaded = restartedWorkspace.current;
+    if (clientReady && loaded && loaded.requestId === restart?.id &&
+        loaded.instanceId === host.instanceId && loaded.build === host.build) {
+      report.reload?.(3, 4);
+      const latest = await usableHost();
+      return latest?.instanceId === host.instanceId && latest.build === host.build;
+    }
     const chats = [...tracked.current],
       total = 4 + chats.length;
     let done = 1;
@@ -1615,6 +1662,9 @@ function App() {
                 onCloseTab={(tab) => action(() => closeTab(groupOf(p), tab))()}
                 report={report}
               />
+            ) : p.chatId && !chats[p.chatId] &&
+                restartedWorkspace.current?.deferred.includes(p.chatId) ? (
+              <section key={p.key} className="chat-pane" role="status">Loading chat…</section>
             ) : (
               <ChatPane
                 key={p.key}
