@@ -68,6 +68,7 @@ import { executeCommand, prepareWatchedCommand } from "./command-tool.mjs";
 import { Reliability } from "./reliability-service.mjs";
 import { browserGateway, browserTitle } from "./browser.mjs";
 import { checkQuestions, QUESTION_INSTRUCTIONS } from "./questions.mjs";
+import { DENIAL_REASON_MAX, denialMessage } from "./denials.mjs";
 import {
   checkComputerControl,
   computerControlContinuation,
@@ -1681,9 +1682,11 @@ export class Controller extends EventEmitter {
             content: [
               {
                 type: "text",
-                text: answer.reason
-                  ? `Auto-review declined this browser action: ${answer.reason}`
-                  : "The user declined this browser action.",
+                text: answer.userDenied
+                  ? denialMessage(answer, "this browser action")
+                  : answer.reason
+                    ? `Auto-review declined this browser action: ${answer.reason}`
+                    : "This browser action was declined.",
               },
             ],
           };
@@ -1817,8 +1820,9 @@ export class Controller extends EventEmitter {
           return {
             changed: false,
             mode: current.mode,
-            reason:
-              "The mode change was not approved. Continue in the current mode; do not repeat this suggestion.",
+            reason: answer.userDenied && !abort.signal.aborted
+              ? `Continue in the current mode.\n\n${denialMessage(answer, "the mode change")}`
+              : "The mode change was not approved. Continue in the current mode; do not repeat this suggestion.",
           };
         if (this.store.conversation(chat.id).mode !== current.mode)
           return {
@@ -1890,7 +1894,12 @@ export class Controller extends EventEmitter {
             description: grant.reason,
           },
         });
-        return { approved: false, instruction: COMPUTER_CONTROL_DECLINED };
+        return {
+          approved: false,
+          instruction: answer.userDenied && !abort.signal.aborted
+            ? `${COMPUTER_CONTROL_DECLINED}\n\n${denialMessage(answer, "computer control")}`
+            : COMPUTER_CONTROL_DECLINED,
+        };
       }
       active.computerControl = grant;
       active.computerControlGranted = true;
@@ -2024,6 +2033,9 @@ export class Controller extends EventEmitter {
       shouldYieldForInput: () => this.active.get(chat.id)?.supersededByUser || this.store.queuedInputs(chat.id).length > 0,
       goalSuspending: () => Boolean(this.active.get(chat.id)?.ownerPause || this.active.get(chat.id)?.watchYield),
       chatMoving: () => Boolean(this.active.get(chat.id)?.pendingMove),
+      canFollowUpDenial: () => !abort.signal.aborted && !usageStopReason && billingStop === null &&
+        this.active.get(chat.id)?.abort === abort && !ctx.shouldYieldForInput() &&
+        !ctx.goalSuspending() && !ctx.chatMoving(),
       // An approved plan ends plan mode, so the chat goes on to build it.
       planApproved: () => {
         effectiveMode = "default";
@@ -2813,13 +2825,16 @@ export class Controller extends EventEmitter {
           ? answer.answers
           : {},
     };
-    if (
-      approval.request.kind === "plan" &&
-      !result.allow &&
-      typeof answer.reason === "string" &&
-      answer.reason.trim()
-    )
-      result.reason = answer.reason.trim();
+    const manualDenial = answer.allow === false &&
+      ["permission", "mode-change", "computer-control"].includes(approval.request.kind);
+    if (manualDenial) result.userDenied = true;
+    if (!result.allow && (manualDenial || approval.request.kind === "plan") &&
+        typeof answer.reason === "string" && answer.reason.trim()) {
+      const reason = answer.reason.trim();
+      if (manualDenial && reason.length > DENIAL_REASON_MAX)
+        throw new Error(`Keep the reason to ${DENIAL_REASON_MAX.toLocaleString("en-US")} characters.`);
+      result.reason = reason;
+    }
     if (this.store.resolveApproval(id, result)) {
       this.approvalWaiters.delete(id);
       waiter.resolve(result);

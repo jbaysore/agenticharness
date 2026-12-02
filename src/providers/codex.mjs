@@ -11,6 +11,7 @@ import { codexInput } from "./attachments.mjs";
 import { CODEX_COMPUTER_CONTROL_OVERRIDES } from "../core/computer-control.mjs";
 import { codexQuestionAnswers } from "../core/questions.mjs";
 import { proposalText } from "../core/plans.mjs";
+import { nativeDenialFeedback } from "../core/denials.mjs";
 import {
   goalStopped,
   goalStatus as normalizeGoalStatus,
@@ -356,6 +357,10 @@ export async function runCodex(ctx, { open = openCodex, setupTimeoutMs = 180_000
     // A steer waits here until the open turn can be interrupted.
     steerHold = null;
   const steers = [];
+  // Native approval replies only carry a verdict. Keep user feedback for the
+  // next turn on this thread, after the native tool has received its denial.
+  const permissionDenials = [];
+  let turnMode = ctx.mode;
   const goal = ctx.mode === "goal";
   // A goal runs turn after turn until Codex marks it met, blocked or paused.
   let goalStatus =
@@ -433,14 +438,14 @@ export async function runCodex(ctx, { open = openCodex, setupTimeoutMs = 180_000
   const startSteeredTurn = async (item) => {
     turnOpen = true;
     completedTurn = null;
-    const mode = item.mode ?? ctx.mode;
+    turnMode = item.mode ?? ctx.mode;
     const start = await rpc.call("turn/start", {
       threadId,
       model: ctx.model,
       effort: ctx.effort || undefined,
       serviceTierForTurn: "default",
       collaborationMode: {
-        mode: codexCollaboration(mode),
+        mode: codexCollaboration(turnMode),
         settings: {
           model: ctx.model,
           reasoning_effort: ctx.effort || null,
@@ -558,16 +563,20 @@ export async function runCodex(ctx, { open = openCodex, setupTimeoutMs = 180_000
         message.method === "item/commandExecution/requestApproval" ||
         message.method === "item/fileChange/requestApproval"
       ) {
+        const title = p.command ?? p.reason ?? "Approve agent action";
         const answer = await ctx.approve({
           kind: "permission",
-          title: p.command ?? p.reason ?? "Approve agent action",
+          title,
           details: p,
           method: message.method,
         });
-        if (!rpc.closed)
+        if (!rpc.closed) {
+          if (!answer.allow && answer.userDenied)
+            permissionDenials.push({ title, reason: answer.reason });
           rpc.respond(message.id, {
             decision: answer.allow ? "accept" : "decline",
           });
+        }
         return;
       }
       if (message.method === "item/tool/requestUserInput") {
@@ -718,13 +727,23 @@ export async function runCodex(ctx, { open = openCodex, setupTimeoutMs = 180_000
       if (p.turn.id && turnId && p.turn.id !== turnId) return;
       turnOpen = false;
       completedTurn = p.turn;
-      if (!ctx.signal.aborted && !finished && (steerHold || steers.length)) {
-        const item = steerHold ?? steers.shift();
+      const denials = permissionDenials.splice(0);
+      if (!ctx.signal.aborted && !finished) {
+        const userInput = steerHold ?? steers.shift();
+        const item = userInput ?? (
+          denials.length && ["completed", "interrupted"].includes(p.turn.status) &&
+          (!goal || !goalStopped(goalStatus)) &&
+          ctx.canFollowUpDenial?.() !== false
+            ? { text: nativeDenialFeedback(denials), mode: turnMode }
+            : null
+        );
         steerHold = null;
-        startSteeredTurn(item).catch((error) => {
-          if (!finished) rejectDone(error);
-        });
-        return;
+        if (item) {
+          startSteeredTurn(item).catch((error) => {
+            if (!finished) rejectDone(error);
+          });
+          return;
+        }
       }
       finishCompleted();
     }

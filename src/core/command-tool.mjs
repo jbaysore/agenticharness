@@ -4,6 +4,7 @@ import { resolve, relative, isAbsolute, sep, join, dirname } from "node:path";
 import { commandShell } from "./command-shells.mjs";
 import { workspaceFingerprint } from "./repository.mjs";
 import { localWatchDeadline, validateReviewTiming } from "./watch-tools.mjs";
+import { denialMessage } from "./denials.mjs";
 
 const installCommand =
   /^\s*(?:&\s+)?(?:npm|pnpm|yarn)(?:\.cmd)?\s+(?:ci|install|add|remove|uninstall|update|upgrade)\b/i;
@@ -86,7 +87,9 @@ export async function prepareWatchedCommand(
   if (!answer.allow)
     return {
       declined: true,
-      reason: answer.reason ?? "The command was declined. Do not retry it.",
+      reason: answer.userDenied
+        ? denialMessage(answer, "this command")
+        : answer.reason ?? "The command was declined. Do not retry it.",
     };
   if (signal.aborted) return { cancelled: true };
   if (fields.isolate) await detachInstallLinks(cwd, root);
@@ -148,7 +151,9 @@ export async function executeCommand(
   if (!answer.allow)
     return {
       declined: true,
-      reason: answer.reason ?? "The command was declined. Do not retry it.",
+      reason: answer.userDenied
+        ? denialMessage(answer, "this command")
+        : answer.reason ?? "The command was declined. Do not retry it.",
     };
   if (signal.aborted) return { cancelled: true };
   if (fields.isolate) await detachInstallLinks(cwd, root);

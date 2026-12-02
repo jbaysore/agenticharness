@@ -5,6 +5,7 @@ import { providerName } from "./voice.mjs";
 import { secondsRemaining, serverClock } from "./clock.mjs";
 import { QuestionField, questionId, questionAnswer } from "./question-form.jsx";
 import { questionPage } from "../core/questions.mjs";
+import { DENIAL_REASON_MAX } from "../core/denials.mjs";
 import { rewriteHarnessLinks } from "./file-links.mjs";
 
 function useClock(active) {
@@ -274,6 +275,7 @@ export function Approval({ approval, onAnswer, review, onReview }) {
   const [responses, setResponses] = useState({}),
     [page, setPage] = useState(0),
     [revisingPlan, setRevisingPlan] = useState(false),
+    [declining, setDeclining] = useState(false),
     [feedback, setFeedback] = useState(""),
     [submitting, setSubmitting] = useState(false),
     [copied, setCopied] = useState(false),
@@ -427,7 +429,45 @@ export function Approval({ approval, onAnswer, review, onReview }) {
         </label>
       )}
       {problem && <p className="error-text">{problem}</p>}
-      <div className="approval-buttons">
+      {declining && (
+        <>
+          <label className="question-custom">
+            Reason (optional)
+            <textarea
+              autoFocus
+              rows={3}
+              maxLength={DENIAL_REASON_MAX}
+              value={feedback}
+              disabled={submitting}
+              onChange={(e) => setFeedback(e.target.value)}
+            />
+          </label>
+          <div className="approval-buttons">
+            <button
+              className="secondary"
+              disabled={submitting}
+              onClick={() => setDeclining(false)}
+            >
+              Back
+            </button>
+            <button
+              className="secondary"
+              disabled={submitting}
+              onClick={() => respond({ allow: false })}
+            >
+              Decline without a reason
+            </button>
+            <button
+              className="primary"
+              disabled={submitting || !feedback.trim()}
+              onClick={() => respond({ allow: false, reason: feedback.trim() })}
+            >
+              Send denial
+            </button>
+          </div>
+        </>
+      )}
+      {!declining && <div className="approval-buttons">
         {r.kind === "plan" && r.plan && (
           <button className="secondary copy-plan" onClick={copyPlan}>
             {copied ? "Copied" : "Copy plan"}
@@ -438,7 +478,8 @@ export function Approval({ approval, onAnswer, review, onReview }) {
           disabled={submitting}
           onClick={() => {
             if (r.kind === "plan") setRevisingPlan(!revisingPlan);
-            else respond({ allow: false });
+            else if (r.kind === "question") respond({ allow: false });
+            else setDeclining(true);
           }}
         >
           {r.kind === "plan"
@@ -529,7 +570,7 @@ export function Approval({ approval, onAnswer, review, onReview }) {
                   ? "Allow for this task"
                   : "Allow once"}
         </button>
-      </div>
+      </div>}
     </section>
   );
 }

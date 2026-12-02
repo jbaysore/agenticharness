@@ -22,6 +22,7 @@ app.controller.providers = ["codex", "claude", "cursor"].map((id) => ({
 let browser,
   target = "plan";
 const contexts = [],
+  decisions = [],
   errors = [];
 const reason =
   "Planning first will let you review the parser changes before implementation.";
@@ -35,11 +36,11 @@ for (const { id } of app.controller.providers)
     if (id !== "cursor")
       ctx.goalState(ctx.mode === "goal" ? "complete" : "cleared");
     if (!ctx.continuing)
-      await ctx.history("suggest_mode", {
+      decisions.push(await ctx.history("suggest_mode", {
         mode: target,
         reason,
         ...(target === "goal" && { objective }),
-      });
+      }));
     return { status: "completed" };
   };
 try {
@@ -76,8 +77,16 @@ try {
   await approval
     .getByRole("button", { name: "Keep current mode", exact: true })
     .click();
+  await expect(approval.getByRole("button", { name: "Send denial" })).toBeDisabled();
+  await approval.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(approval.getByRole("button", { name: "Approve mode change" })).toBeVisible();
+  await approval.getByRole("button", { name: "Keep current mode", exact: true }).click();
+  await approval.getByLabel("Reason (optional)").fill("Use the existing parser entry point.");
+  await approval.getByRole("button", { name: "Send denial" }).click();
   await finished("default");
   expect(contexts).toHaveLength(1);
+  expect(decisions[0]).toMatchObject({ changed: false, mode: "default" });
+  expect(decisions[0].reason).toContain("Use the existing parser entry point.");
 
   // An Ask-mode agent can propose an approved change to Plan.
   await suggest("cursor", "ask", "plan", "auto");

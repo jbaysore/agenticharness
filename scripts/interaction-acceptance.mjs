@@ -150,6 +150,8 @@ try {
           exact: true,
         })
         .click();
+      if (!allow && r.kind !== "question")
+        await section.getByRole("button", { name: "Decline without a reason" }).click();
       approvalCount++;
     }
     await new Promise((r) => setTimeout(r, 200));

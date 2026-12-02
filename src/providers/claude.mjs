@@ -14,6 +14,7 @@ import { historyTools } from "../core/history.mjs";
 import { memoryTools } from "../core/memory-web.mjs";
 import { claudeQuestionAnswers } from "../core/questions.mjs";
 import { planRevisionRequest, proposalText } from "../core/plans.mjs";
+import { denialMessage } from "../core/denials.mjs";
 import { goalStopped } from "../core/goals.mjs";
 import { CLAUDE_AUTO_COMPACT_WINDOW, COMPACTION_GUIDANCE } from "../core/compaction.mjs";
 import { watchTools } from "../core/watch-tools.mjs";
@@ -850,11 +851,13 @@ export async function runClaude(
             }
           : {
               behavior: "deny",
-              message: answer.reason
-                ? /do not retry/i.test(answer.reason)
-                  ? answer.reason
-                  : `${answer.reason} Do not retry this action.`
-                : "The user declined this action. Do not retry it.",
+              message: answer.userDenied
+                ? denialMessage(answer, "this action")
+                : answer.reason
+                  ? /do not retry/i.test(answer.reason)
+                    ? answer.reason
+                    : `${answer.reason} Do not retry this action.`
+                  : "The user declined this action. Do not retry it.",
             };
       },
     },

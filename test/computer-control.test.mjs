@@ -134,11 +134,19 @@ test("a declined request leaves the task running without computer control", asyn
     return { status: "completed" };
   });
   await waitFor(() => store.pendingApprovals(chat.id).length === 1);
-  controller.answer(store.pendingApprovals(chat.id)[0].id, { allow: false });
+  const id = store.pendingApprovals(chat.id)[0].id;
+  const denial = controller.answer(id, {
+    allow: false,
+    reason: "  Use logs instead of the desktop.  ",
+  });
+  assert.equal(denial.response.reason, "Use logs instead of the desktop.");
+  assert.equal(controller.answer(id, { allow: true }).response.allow, false);
   await task;
   assert.equal(contexts.length, 1);
   assert.equal(results[0].approved, false);
   assert.match(results[0].instruction, /sidebar browser/);
+  assert.match(results[0].instruction, /Use logs instead of the desktop/);
+  assert.match(results[0].instruction, /Present viable alternatives/);
 });
 
 test("an unanswered Goal request declines instead of granting", async (t) => {

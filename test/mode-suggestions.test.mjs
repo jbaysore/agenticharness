@@ -358,6 +358,78 @@ test("Codex leaves native Plan before activating the approved Goal in the saved 
   );
 });
 
+test("Codex declines native requests and supplies their feedback together on the same thread", async () => {
+  const rpc = new EventEmitter();
+  const turns = [], decisions = [];
+  const abort = new AbortController();
+  rpc.close = () => { rpc.closed = true; };
+  const complete = (id) => rpc.emit("notification", {
+    method: "turn/completed",
+    params: { turn: { id, status: "completed" } },
+  });
+  rpc.respond = (id, result) => {
+    decisions.push({ id, result });
+    if (decisions.length === 2) setImmediate(() => complete("turn-1"));
+  };
+  rpc.call = async (method, params) => {
+    if (method === "account/read") return { account: { type: "chatgpt", planType: "pro" } };
+    if (method === "account/rateLimits/read")
+      return {
+        ordinaryUsageAllowed: true,
+        rateLimits: {
+          primary: { usedPercent: 1 },
+          credits: { hasCredits: false, unlimited: false, balance: "0" },
+        },
+      };
+    if (method === "config/read") return { config: { model_provider: "openai" } };
+    if (method === "thread/resume") return { thread: { id: "saved-task" } };
+    assert.equal(method, "turn/start");
+    turns.push(params);
+    const id = `turn-${turns.length}`;
+    if (turns.length === 1) {
+      setImmediate(() => {
+        for (const [id, command] of [[1, "Change the parser"], [2, "Update its defaults"]]) {
+          rpc.emit("request", {
+            id,
+            method: "item/commandExecution/requestApproval",
+            params: { command },
+          });
+        }
+      });
+    } else setImmediate(() => complete(id));
+    return { turn: { id } };
+  };
+  const result = await runCodex({
+    project: { path: process.cwd() },
+    session: { id: "saved-task" },
+    model: "fixture",
+    mode: "default",
+    permissions: "manual",
+    text: "Verify the parser",
+    signal: abort.signal,
+    emit() {},
+    saveSession() {},
+    approve: async ({ title }) => ({
+      allow: false,
+      userDenied: true,
+      reason: title === "Change the parser" ? "Keep parser changes out of this task." : undefined,
+    }),
+  }, { open: async () => rpc });
+  assert.equal(result.status, "completed");
+  assert.deepEqual(decisions, [
+    { id: 1, result: { decision: "decline" } },
+    { id: 2, result: { decision: "decline" } },
+  ]);
+  assert.equal(turns.length, 2);
+  assert.equal(turns[1].threadId, turns[0].threadId);
+  assert.equal(turns[1].collaborationMode.mode, turns[0].collaborationMode.mode);
+  const text = turns[1].input[0].text;
+  assert.match(text, /Declined action: Change the parser/);
+  assert.match(text, /Keep parser changes out of this task/);
+  assert.match(text, /Declined action: Update its defaults/);
+  assert.match(text, /ask one focused question/);
+});
+
 test("Cursor lets the suggestion reach Harness's manual approval even in Ask mode", () => {
   const tools = [modeSuggestionTool],
     call = {

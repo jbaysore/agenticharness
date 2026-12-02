@@ -244,6 +244,21 @@ test("Claude receives plan feedback while remaining in plan mode", async () => {
   assert.equal(decision.updatedPermissions, undefined);
 });
 
+test("Claude receives the user's reason and recovery guidance with the tool denial", async () => {
+  let decision;
+  const { run } = fakeClaude({
+    text: "Verify the parser",
+    mode: "default",
+    approve: async () => ({ allow: false, userDenied: true, reason: "Use a fixture." }),
+  }, async (options) => {
+    decision = await options.canUseTool("Bash", { command: "Run against production" });
+  });
+  assert.equal((await run).status, "completed");
+  assert.equal(decision.behavior, "deny");
+  assert.match(decision.message, /Use a fixture/);
+  assert.match(decision.message, /continue any authorized work/);
+});
+
 test("Claude exposes Harness multiple selection through its real MCP server", async () => {
   const selections = ["Desktop, Windows", "Mobile"];
   const { run } = fakeClaude(
@@ -653,7 +668,7 @@ test("Cursor ask mode uses the native ask id and declines other permissions", ()
 
 // A stand-in Cursor session. The first prompt raises create_plan and waits
 // until Harness answers it, then later prompts run to completion.
-function fakeCursor(onPlan) {
+function fakeCursor(onRequest) {
   const calls = [],
     responses = [],
     handlers = [];
@@ -691,7 +706,7 @@ function fakeCursor(onPlan) {
       ).length;
       if (method === "session/prompt" && promptCount === 1) {
         queueMicrotask(() => {
-          for (const fn of handlers) fn(onPlan());
+          for (const fn of handlers) fn(onRequest());
         });
         await new Promise((resolve) => {
           release = resolve;
@@ -739,6 +754,53 @@ function promptTexts(calls) {
   return calls
     .filter((call) => call.method === "session/prompt")
     .map((call) => call.params.prompt.map((block) => block.text).join("\n"));
+}
+
+for (const denial of ["manual", "automatic", "superseded", "stopped"]) {
+  test(`Cursor native denial feedback follows only a current manual decline (${denial})`, async () => {
+    const { rpc, calls, responses } = fakeCursor(() => ({
+      id: "permission-1",
+      method: "session/request_permission",
+      params: {
+        toolCall: { title: "Change the parser" },
+        options: [{ kind: "allow_once", optionId: "yes" }, { kind: "reject_once", optionId: "no" }],
+      },
+    }));
+    const abort = new AbortController();
+    const result = await runCursor({
+      project: { path: process.cwd() },
+      signal: abort.signal,
+      emit() {},
+      saveSession() {},
+      text: "Verify the parser",
+      model: "m",
+      mode: "default",
+      billingConfirmation: { fingerprint: "fixture", disabled: true },
+      canFollowUpDenial: () => denial !== "superseded",
+      approve: async () => {
+        if (denial === "stopped") abort.abort();
+        return { allow: false, userDenied: denial !== "automatic", reason: "Use a fixture." };
+      },
+    }, {
+      cursorAuth: async () => ({ connected: true, fingerprint: "fixture" }),
+      openCursor: async () => rpc,
+    });
+    assert.equal(result.status, denial === "stopped" ? "cancelled" : "completed");
+    assert.deepEqual(responses, [{
+      id: "permission-1",
+      result: { outcome: { outcome: "selected", optionId: "no" } },
+    }]);
+    const prompts = promptTexts(calls);
+    assert.equal(prompts.length, denial === "manual" ? 2 : 1);
+    if (denial === "manual") {
+      assert.match(prompts[1], /Declined action: Change the parser/);
+      assert.match(prompts[1], /Use a fixture/);
+      assert.match(prompts[1], /Present viable alternatives/);
+      assert.ok(calls.filter(({ method }) => method === "session/prompt")
+        .every(({ params }) => params.sessionId === "session-1"));
+      assert.equal(calls.filter(({ method }) => method === "session/set_mode").length, 1);
+    }
+  });
 }
 
 test("confirming a Cursor plan leaves plan mode and builds once", async () => {

@@ -88,7 +88,7 @@ try {
   );
   await page.getByRole("button", { name: "Agent rules" }).click();
   await expect(
-    page.getByText("asks you only for a managerial choice it explains"),
+    page.getByText("It asks you only for a managerial choice the task did not already settle.", { exact: false }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Close dialog" }).click();
   await page
@@ -122,14 +122,17 @@ try {
   await phone.screenshot({
     path: ".local/screenshots/cursor-review-phone.png",
   });
-  await phone.getByRole("button", { name: "Allow once", exact: true }).click();
+  await phone.getByRole("button", { name: "Decline", exact: true }).click();
+  await phone.getByLabel("Reason (optional)").fill("Keep the result local.");
+  await phone.getByRole("button", { name: "Send denial", exact: true }).click();
   await expect(
     page.getByRole("heading", {
       name: "Which file should I use?",
       exact: true,
     }),
   ).toBeVisible();
-  expect(outcomes.map((answer) => answer.allow)).toEqual([true, false, true]);
+  expect(outcomes.map((answer) => answer.allow)).toEqual([true, false, false]);
+  expect(outcomes.at(-1)).toMatchObject({ userDenied: true, reason: "Keep the result local." });
   expect(jobs).toHaveLength(3);
   expect(app.store.activeRun(chat.id).id).toBe(run.id);
   await page.getByLabel("Stop work").click();

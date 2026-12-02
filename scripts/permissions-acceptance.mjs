@@ -20,7 +20,12 @@ app.controller.providers = [
     models: [{ id: "fixture", name: "Permission fixture", efforts: [] }],
   },
 ];
+app.controller.openReviewer = null;
+app.controller.workers.codex = async () => ({
+  text: JSON.stringify({ decision: "ask", reason: "Confirm the fixture edit." }),
+});
 const attempts = [],
+  decisions = [],
   errors = [];
 app.controller.runners.codex = async (ctx) => {
   attempts.push(ctx);
@@ -28,7 +33,9 @@ app.controller.runners.codex = async (ctx) => {
   const answer = await ctx.approve({
     kind: "permission",
     title: "Edit the fixture",
+    details: { command: "node --version", cwd: ctx.project.path },
   });
+  if (!ctx.signal.aborted) decisions.push(answer);
   if (!ctx.signal.aborted && answer.allow)
     await ctx.approve({ kind: "question", title: "Which fixture?" });
   return { status: "cancelled" };
@@ -114,6 +121,15 @@ try {
   expect(attempts).toHaveLength(4);
   await page.reload();
   await expect(picker).toHaveValue("manual");
+  await page.getByLabel("Message your coding agent").fill("Check a second fixture");
+  await page.getByLabel("Send message").click();
+  const approval = page.locator(".approval").filter({ hasText: "Edit the fixture" });
+  await approval.getByRole("button", { name: "Decline", exact: true }).click();
+  await approval.getByRole("button", { name: "Decline without a reason" }).click();
+  await expect(approval).toHaveCount(0);
+  await expect.poll(() => decisions.at(-1)).toEqual({
+    allow: false, answers: {}, userDenied: true,
+  });
   expect(errors).toEqual([]);
   console.log(
     "Permission checks passed: auto-review default, all live modes, same run and session, pending approvals, desktop/mobile sync, reload persistence, stop, and failed saves.",

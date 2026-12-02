@@ -33,5 +33,5 @@ export const PLAN_INSTRUCTIONS =
 // Feedback on a plan asks for a complete new proposal, so the revision gets
 // its own card and review. The change note stays outside the tags.
 export function planRevisionRequest(feedback) {
-  return `Revise the plan based on this feedback:\n\n${feedback}\n\nFirst say briefly what you changed and why. That note stays outside the tags. Then put the complete revised plan only inside <proposed_plan> tags, and do not repeat the plan in the message.`;
+  return `Revise the plan based on this feedback:\n\n${feedback}\n\nHonor any rejected approach. If the feedback leaves a material choice unresolved, offer viable options and ask a focused question before presenting the revised plan. For a complete revision, first say briefly what you changed and why. That note stays outside the tags. Then put the complete revised plan only inside <proposed_plan> tags, and do not repeat the plan in the message.`;
 }

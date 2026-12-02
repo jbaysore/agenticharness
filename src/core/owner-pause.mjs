@@ -1,3 +1,5 @@
+import { DENIAL_RECOVERY } from "./denials.mjs";
+
 export const OWNER_PAUSE_STATEMENT_MAX = 8000;
 
 export const ownerPauseTool = {
@@ -104,5 +106,6 @@ export function ownerAnswerPrompt(statement, answer) {
     statement,
     "Answer:",
     line,
-  ].join("\n\n");
+    answer.choice === "deny" && DENIAL_RECOVERY,
+  ].filter(Boolean).join("\n\n");
 }

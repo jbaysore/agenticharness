@@ -14,6 +14,7 @@ import { historyTools } from "../core/history.mjs";
 import { isBrowserTool } from "../core/browser.mjs";
 import { modeSuggestionTool } from "../core/modes.mjs";
 import { planRevisionRequest } from "../core/plans.mjs";
+import { denialMessage, nativeDenialFeedback } from "../core/denials.mjs";
 const exec = promisify(execFile);
 
 // Harness's history and browser tools need no prompt of Cursor's, as with
@@ -411,6 +412,7 @@ export async function runCursor(ctx, deps = {}) {
     promptText = "",
     retries = 0;
   const pending = [];
+  const permissionDenials = [];
   const nativeTasks = new Set();
   // Plan mode asks once. Accepting builds after this prompt; a later plan in
   // the same run is the build continuing, not a second confirmation.
@@ -443,22 +445,26 @@ export async function runCursor(ctx, deps = {}) {
             });
           return;
         }
+        const title = m.params.toolCall?.title ?? "Cursor tool request";
         const answer = await ctx.approve({
           kind: "permission",
           method: m.method,
-          title: m.params.toolCall?.title ?? "Cursor tool request",
+          title,
           details: m.params.toolCall,
           options: m.params.options,
         });
         const option = m.params.options.find(
           (o) => o.kind === (answer.allow ? "allow_once" : "reject_once"),
         );
-        if (!rpc.closed)
+        if (!rpc.closed) {
+          if (!answer.allow && answer.userDenied)
+            permissionDenials.push({ title, reason: answer.reason });
           rpc.respond(m.id, {
             outcome: option
               ? { outcome: "selected", optionId: option.optionId }
               : { outcome: "cancelled" },
           });
+        }
       } else if (m.method === "cursor/ask_question") {
         const questions = m.params.questions ?? [];
         const answer = await ctx.approve({
@@ -516,9 +522,11 @@ export async function runCursor(ctx, deps = {}) {
               ? { outcome: "accepted" }
               : {
                   outcome: "rejected",
-                  reason: answer.reason
-                    ? planRevisionRequest(answer.reason)
-                    : "The user declined this plan.",
+                  reason: answer.userDenied
+                    ? denialMessage(answer, "this plan")
+                    : answer.reason
+                      ? planRevisionRequest(answer.reason)
+                      : "The user declined this plan.",
                 },
           });
       } else rpc.reject(m.id);
@@ -631,6 +639,14 @@ export async function runCursor(ctx, deps = {}) {
       rpc.notify("session/cancel", { sessionId });
     let result = await first;
     ctx.promptAccepted?.();
+    const queueDenialFeedback = () => {
+      // ACP rejects the request by option ID, so send feedback in the next
+      // prompt. A queued user steer takes precedence over automatic follow-up.
+      const denials = permissionDenials.splice(0);
+      if (denials.length && !pending.length && ["end_turn", "cancelled"].includes(result.stopReason) &&
+          !ctx.signal.aborted && ctx.canFollowUpDenial?.() !== false)
+        pending.push({ text: nativeDenialFeedback(denials) });
+    };
     const retryDropped = () => {
       // A queued steer already continues the turn.
       if (
@@ -643,6 +659,7 @@ export async function runCursor(ctx, deps = {}) {
       retries++;
       pending.push({ text: continuePrompt });
     };
+    queueDenialFeedback();
     retryDropped();
     while (pending.length && !ctx.signal.aborted) {
       const item = pending.shift();
@@ -669,6 +686,7 @@ export async function runCursor(ctx, deps = {}) {
         },
         timeout,
       );
+      queueDenialFeedback();
       retryDropped();
     }
     // Retries spent and the stream still dropped: the turn did not finish.
