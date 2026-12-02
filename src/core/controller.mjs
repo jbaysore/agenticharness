@@ -14,6 +14,7 @@ import {
 import {
   agentInstructions,
   handoffContext,
+  turnProgress,
   historyCall,
   independentDeliveryEnabled,
   promptDelivery,
@@ -327,7 +328,7 @@ export class Controller extends EventEmitter {
   }
   // Handed back to a Goal after its provider compacts. Every part is read from
   // Harness records; a part that cannot be read is left out.
-  async goalCheckpoint(chatId) {
+  async goalCheckpoint(chatId, moment) {
     const chat = this.store.conversation(chatId);
     if (!chat || chat.mode !== "goal") return "";
     const root = chat.worktree?.path ?? this.store.project(chat.project_id)?.path;
@@ -345,6 +346,7 @@ export class Controller extends EventEmitter {
       ownerPause: this.active.get(chatId)?.ownerPause ?? null,
       repository,
       feedback: this.store.messages(chatId).filter((m) => m.role === "user").slice(-3).map((m) => m.content),
+      moment,
     });
   }
   // Effort levels Cursor has shown for a model, kept for its picker.
@@ -557,13 +559,7 @@ export class Controller extends EventEmitter {
     if (!selected) throw new Error("Refresh provider connections first");
     if (resumeAfterUsageReset && !this.usageResetConfirmed(chat, selected))
       throw new Error("Usage has not reset yet.");
-    if (selected.blockReason) throw new Error(selected.blockReason);
-    const selectedModel = selected.models.find((m) => m.id === model);
-    if (!selectedModel || selectedModel.disabled)
-      throw new Error("Select an available model");
-    if (provider === "openrouter") this.openrouter?.check(model);
-    if (effort && !selectedModel.efforts.includes(effort))
-      throw new Error("The selected model does not expose that effort setting");
+    this.checkModelChoice(provider, model, effort);
     let agentText = body;
     const owner = ownerPauseFor(chat, provider);
     if (
@@ -611,6 +607,22 @@ export class Controller extends EventEmitter {
       continuedGoalObjective,
       continuedGoalPrompt,
     };
+  }
+  // A provider, model and effort a turn can use now.
+  checkModelChoice(provider, model, effort) {
+    if (!["codex", "claude", "cursor", "openrouter"].includes(provider))
+      throw new Error("Unknown agent");
+    if (provider === "cursor" && !this.cursorUsable())
+      throw new Error("Cursor is turned off in Connections");
+    const selected = this.providers.find((p) => p.id === provider);
+    if (!selected) throw new Error("Refresh provider connections first");
+    if (selected.blockReason) throw new Error(selected.blockReason);
+    const selectedModel = selected.models.find((m) => m.id === model);
+    if (!selectedModel || selectedModel.disabled)
+      throw new Error("Select an available model");
+    if (provider === "openrouter") this.openrouter?.check(model);
+    if (effort && !selectedModel.efforts.includes(effort))
+      throw new Error("The selected model does not expose that effort setting");
   }
   startTurn(prepared) {
     this.selfRestart?.assertAdmission();
@@ -844,6 +856,54 @@ export class Controller extends EventEmitter {
       });
     }
     return updated;
+  }
+  // Moves the running turn to another model. Like a permission change, the
+  // agent is interrupted and the same run continues; a provider change also
+  // hands the new agent what this turn has done so far.
+  switchModel(chatId, choice) {
+    const chat = this.store.conversation(chatId);
+    if (!chat) throw new Error("Conversation not found");
+    const { provider, model } = choice ?? {},
+      effort = choice?.effort || null;
+    const active = this.active.get(chatId);
+    if (!active) {
+      this.checkModelChoice(provider, model, effort);
+      return this.store.updateConversation(chatId, { provider, model, effort });
+    }
+    if (active.cancelled || active.goalStopRequested || this.pauseChecks.has(chatId))
+      throw new Error("This turn is stopping. Choose the model for your next message instead.");
+    if (active.pendingMove)
+      throw new Error("This chat is moving. Choose the model after it continues.");
+    checkMode(chat.mode, provider);
+    this.checkModelChoice(provider, model, effort);
+    const pending = active.modelChange,
+      fromProvider = pending?.fromProvider ?? active.run.provider,
+      fromModel = pending?.fromModel ?? active.run.model,
+      current = pending ?? { toProvider: active.run.provider, toModel: active.run.model, effort: chat.effort ?? null };
+    if (current.toProvider === provider && current.toModel === model && (current.effort ?? null) === effort)
+      return chat;
+    if (active.watchYield) {
+      clearTimeout(active.watchYield.timer);
+      active.watchYield = null;
+      this.watchers.invalidate(chatId, "The model changed while the turn was yielding.");
+    }
+    clearOwnerPauseAttempt(active);
+    active.modelChange = { fromProvider, fromModel, toProvider: provider, toModel: model, effort };
+    active.restart = true;
+    active.abort.abort({ kind: "model-switch" });
+    const label = (id, modelId) => {
+      const p = this.providers.find((entry) => entry.id === id);
+      return `${p?.name ?? id} · ${p?.models.find((m) => m.id === modelId)?.name ?? modelId}`;
+    };
+    this.event(chatId, active.run.id, "work", {
+      kind: "model-switch",
+      id: randomBytes(8).toString("hex"),
+      item: {
+        title: `Switching to ${label(provider, model)}`,
+        description: `Pausing ${label(fromProvider, fromModel)} and continuing this turn on ${label(provider, model)}${effort ? ` with ${effort} effort` : ""}.`,
+      },
+    });
+    return this.store.updateConversation(chatId, { provider, model, effort });
   }
   // A new mode applies from the next message, as switching it does natively.
   setMode(chatId, mode) {
@@ -1183,6 +1243,7 @@ export class Controller extends EventEmitter {
     abort,
     continuing = false,
     modeChange = null,
+    modelSwitch = null,
   ) {
     const chat = this.store.conversation(run.conversation_id),
       home = this.store.project(chat.project_id),
@@ -1498,14 +1559,23 @@ export class Controller extends EventEmitter {
         contextDone?.("failed");
         throw error;
       });
-    const continuationText = continuing && grantedNow
+    const crossProvider = Boolean(modelSwitch) && modelSwitch.fromProvider !== run.provider;
+    const modelName = (provider, model) => {
+      const p = this.providers.find((entry) => entry.id === provider);
+      return `${p?.name ?? provider} ${p?.models.find((m) => m.id === model)?.name ?? model}`;
+    };
+    const continuationText = continuing && grantedNow && !modelSwitch
       ? computerControlContinuation(computerControl, requestText)
       : continuing
       ? [
-          modeChange
+          modelSwitch
+            ? `The user switched this turn from ${modelName(modelSwitch.fromProvider, modelSwitch.fromModel)} to ${modelName(run.provider, run.model)} while it was working. Continue the current task from ${crossProvider ? "the handoff in your instructions, which records what this turn has done so far" : "this session's saved progress"}. The switch interrupted the last action, so check its result before relying on it or repeating it.`
+            : modeChange
             ? `The user approved changing the chat mode from ${modeChange.fromMode} to ${chat.mode}. Continue the current task from this session's saved progress in ${chat.mode} mode. This approval changes the mode only; it does not approve a proposed plan or expand the task scope.`
             : `The user changed the permission mode to ${permissions} while you were working. Continue the current task from this session's saved progress under the new permissions.`,
-          "Do not repeat completed actions. Requests awaiting permission when interrupted were not declined by the user; reevaluate them under the new mode. Unanswered questions still require user input.",
+          modelSwitch
+            ? "Do not repeat completed actions. Requests awaiting permission when interrupted were not declined by the user; ask again if still needed. Unanswered questions still require user input."
+            : "Do not repeat completed actions. Requests awaiting permission when interrupted were not declined by the user; reevaluate them under the new mode. Unanswered questions still require user input.",
           modeChange?.objective &&
             "Approved Goal objective:\n" + modeChange.objective,
           "Original request:\n" + requestText,
@@ -1514,8 +1584,10 @@ export class Controller extends EventEmitter {
           .join("\n\n")
       : requestText;
     // A moved Goal first receives its handoff before the fresh native Goal is set.
+    // A Goal switched onto another provider starts there from its handoff too.
     const startGoal = chat.mode === "goal" && (
       modeChange?.mode === "goal" ||
+      crossProvider ||
       (!continuing && Boolean(activeEntry?.moveOrigin))
     );
     const lastAgent = messages
@@ -1532,14 +1604,27 @@ export class Controller extends EventEmitter {
         (!saved.goal || ["complete", "cleared"].includes(saved.goal.status))
           ? undefined
           : saved;
+    // A turn moved to another provider mid-way also carries its work so far.
+    let switchProgress = "";
+    if (crossProvider) {
+      const steps = this.store.steps(chat.id)[run.id] ?? [];
+      const [changes, checkpoint] = await Promise.all([
+        chat.mode === "goal" ? null : repositoryState(project.path).then((state) => state.changes, () => null),
+        chat.mode === "goal" ? this.goalCheckpoint(chat.id, "at the model switch").catch(() => "") : "",
+      ]);
+      switchProgress = [turnProgress(steps, changes), checkpoint].filter(Boolean).join("\n\n");
+    }
+    const buildHandoff = () => handoffContext(this.store, chat, run.provider, this.dataDir,
+      crossProvider ? { current: true, progress: switchProgress } : undefined);
     const handoff =
+      crossProvider ||
       (lastAgent && lastAgent !== run.provider) ||
       (!session && messages.length > 1)
-        ? handoffContext(this.store, chat, run.provider, this.dataDir)
+        ? buildHandoff()
         : "";
     if (handoff)
       this.event(chat.id, run.id, "handoff", {
-        from: lastAgent ?? "archive",
+        from: crossProvider ? modelSwitch.fromProvider : lastAgent ?? "archive",
         to: run.provider,
         scope: chat.scope,
         source: `harness://conversation/${chat.id}`,
@@ -2070,12 +2155,7 @@ export class Controller extends EventEmitter {
       // is built only then, so a live session is not resent every turn.
       ensureHandoff: () => {
         if (ctx.handoff || messages.length <= 1) return;
-        ctx.handoff = handoffContext(
-          this.store,
-          chat,
-          run.provider,
-          this.dataDir,
-        );
+        ctx.handoff = buildHandoff();
         this.event(chat.id, run.id, "handoff", {
           from: lastAgent ?? "archive",
           to: run.provider,
@@ -2281,15 +2361,32 @@ export class Controller extends EventEmitter {
       active.restart = false;
       const nextModeChange = active.modeChange;
       active.modeChange = null;
+      const modelSwitch = active.modelChange;
+      active.modelChange = null;
       active.abort = new AbortController();
       this.store.setRun(run.id, "running");
+      if (modelSwitch) {
+        // The Goal moves with the turn; the old provider's copy stays paused.
+        const left = this.store.conversation(chat.id)?.sessions[modelSwitch.fromProvider]?.goal;
+        if (modelSwitch.fromProvider !== modelSwitch.toProvider && left && !goalStopped(left.status))
+          this.store.setGoalState(chat.id, modelSwitch.fromProvider, run.id, "paused");
+        run.provider = modelSwitch.toProvider;
+        run.model = modelSwitch.toModel;
+        this.store.setRunModel(run.id, run.provider, run.model);
+        this.event(chat.id, run.id, "run", {
+          status: "running",
+          provider: run.provider,
+          model: run.model,
+        });
+      }
       return this.execute(
         run,
         text,
-        effort,
+        modelSwitch ? modelSwitch.effort : effort,
         active.abort,
         true,
         nextModeChange,
+        modelSwitch,
       );
     }
     const parked = Boolean(active?.watchYield && active.watchParkAcknowledged && !active.cancelled && !usageStopReason && !billingStop);

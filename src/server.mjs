@@ -812,6 +812,8 @@ export async function createHarness({
             if (Object.hasOwn(body, "permissions"))
               controller.setPermissions(id, body.permissions);
             if (Object.hasOwn(body, "mode")) controller.setMode(id, body.mode);
+            if (Object.hasOwn(body, "switchModel"))
+              controller.switchModel(id, body.switchModel);
             const chat = store.updateConversation(id, fields);
             controller.event(id, null, "chat", chat);
             return json(res, 200, Object.hasOwn(body, "projectId") ? store.conversationSnapshot(id) : chat);

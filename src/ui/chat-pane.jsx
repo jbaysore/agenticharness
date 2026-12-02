@@ -305,6 +305,7 @@ export function ChatPane({
     [dragging, setDragging] = useState(false),
     [busy, setBusy] = useState(false),
     [permissionsBusy, setPermissionsBusy] = useState(false),
+    [modelBusy, setModelBusy] = useState(false),
     [mode, setMode] = useState(chat?.mode ?? "default"),
     [modeBusy, setModeBusy] = useState(false),
     [checkingConnections, setCheckingConnections] = useState(false),
@@ -475,6 +476,33 @@ export function ChatPane({
       report(e);
     } finally {
       setPermissionsBusy(false);
+    }
+  }
+  // While the agent works, a new model takes over the running turn, as a
+  // permission change does. Otherwise it applies from the next message.
+  async function changeModel(choice) {
+    setProvider(choice.provider);
+    setModel(choice.model);
+    setEffort(choice.effort);
+    const run = chat?.activeRun;
+    if (
+      !run || stopping ||
+      (run.provider === choice.provider && run.model === choice.model &&
+        (chat.effort ?? "") === (choice.effort ?? ""))
+    )
+      return;
+    setModelBusy(true);
+    try {
+      await api(`/api/chats/${chat.id}`, { switchModel: choice }, "PATCH");
+      await reload(chat.id);
+    } catch (e) {
+      setProvider(chat.provider);
+      setModel(chat.model);
+      setEffort(chat.effort ?? "");
+      await reload(chat.id).catch(() => {});
+      report(e);
+    } finally {
+      setModelBusy(false);
     }
   }
   async function changeMode(next) {
@@ -1500,11 +1528,9 @@ export function ChatPane({
               provider={provider}
               model={model}
               effort={effort}
-              onChange={(choice) => {
-                setProvider(choice.provider);
-                setModel(choice.model);
-                setEffort(choice.effort);
-              }}
+              disabled={modelBusy}
+              title={chat?.activeRun ? "Choosing a model moves the running turn to it" : undefined}
+              onChange={changeModel}
               onOpenConnections={onOpenConnections}
             />
             <span className="composer-spacer" />

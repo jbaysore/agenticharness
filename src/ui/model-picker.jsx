@@ -16,6 +16,8 @@ export function ModelPicker({
   root = [],
   className = "model-control",
   renderTrigger,
+  disabled = false,
+  title,
 }) {
   const [path, setPath] = useState(null),
     [placement, setPlacement] = useState({}),
@@ -190,7 +192,8 @@ export function ModelPicker({
           className="model-trigger"
           aria-label="Agent and model"
           aria-describedby={menuId + "-selection"}
-          title={summary}
+          title={title ? `${summary}\n${title}` : summary}
+          disabled={disabled}
         >
           <span className={"provider-dot " + provider} />
           <span className="model-summary" id={menuId + "-selection"}>

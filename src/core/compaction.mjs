@@ -27,8 +27,9 @@ export function goalCheckpoint({
   ownerPause = null,
   repository = null,
   feedback = [],
+  moment = "after compaction",
 } = {}) {
-  const lines = ["Harness Goal checkpoint (from Harness records, after compaction)."];
+  const lines = [`Harness Goal checkpoint (from Harness records, ${moment}).`];
   if (progress?.goalId) lines.push(`Goal ID: ${progress.goalId}`);
   if (progress?.phases?.length) {
     lines.push("Phases:");

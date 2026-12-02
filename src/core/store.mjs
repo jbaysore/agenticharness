@@ -1070,6 +1070,9 @@ export class Store {
   setRunMode(id, mode) {
     this.db.prepare("UPDATE runs SET mode=? WHERE id=?").run(mode, id);
   }
+  setRunModel(id, provider, model) {
+    this.db.prepare("UPDATE runs SET provider=?,model=? WHERE id=?").run(provider, model, id);
+  }
   appendEvent(conversationId, runId, type, payload) {
     if (type === "run" && payload.status === "interrupted")
       this.insertEvent(conversationId, runId, "reliability-transition", { kind: "interruption", key: "interruption:" + runId, provider: payload.provider });

@@ -230,6 +230,8 @@ export function applyWork(steps, p, after = null, sourceEventId = null) {
             ? "ok"
             : "failed",
     };
+  } else if (p.kind === "model-switch") {
+    step = { id: "model-switch:" + p.id, verb: "other", target: p.item?.title, status: "ok" };
   } else if (p.provider === "codex" && (p.kind === "tool" || p.kind === "native-subagent")) {
     if (p.item?.type === "collabAgentToolCall" || p.item?.type === "agentMessage") return steps;
     step = codexStep(p);
