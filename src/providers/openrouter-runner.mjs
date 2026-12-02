@@ -321,14 +321,14 @@ export async function runOpenRouter(ctx) {
           status: output?.error || output?.declined ? "failed" : "completed",
         });
         if (
-          (name === "yield_to_watch" || name === "pause_for_owner") &&
+          ["yield_to_watch", "pause_until", "pause_for_owner"].includes(name) &&
           output?.parked
         ) {
           // No next completion request is allowed after the yield tool. Wait
           // for the host's interrupt instead of starting another model call.
           if (!ctx.signal.aborted) await new Promise((resolve) => ctx.signal.addEventListener("abort", resolve, { once: true }));
-          if (name === "yield_to_watch") ctx.watchParked?.();
-          else ctx.ownerParked?.();
+          if (name === "pause_for_owner") ctx.ownerParked?.();
+          else ctx.watchParked?.();
           return { status: "cancelled" };
         }
       }

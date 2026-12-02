@@ -571,6 +571,16 @@ intact. Real test failures, missing files and search exit codes remain visible.
 
 ## Background watchers
 
+In Default and Goal modes, use `pause_until` when the next useful action
+has a known earliest time. Give `until` as an ISO 8601 date and time with
+an explicit UTC offset, or give a positive whole number of `delaySeconds`.
+The required `checkpoint` tells the agent where to pick up. The tool parks
+the turn, and Harness resumes it after the deadline without using model
+calls during the wait. A confirmed timer survives restarts. If Harness is
+offline at the deadline, it catches up on startup. The timer appears in
+the chat with its scheduled time and a cancel control. Timer wakes count
+toward the same three automatic continuations per request as other watches.
+
 Harness can keep watching after an agent turn ends: GitHub CI, one pull request's
 review and merge state, a command the host started, and a file or log inside
 the worktree. The host polls without a model call. A native background task,

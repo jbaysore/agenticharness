@@ -8,6 +8,7 @@ import { identitiesMatch } from "./process-identity.mjs";
 import {
   defaultWatchExpiryHours,
   localWatchDeadline,
+  timerDeadline,
   validateReviewTiming,
 } from "./watch-tools.mjs";
 
@@ -95,6 +96,10 @@ export class Watchers {
         watch.armed = false;
         watch.reason =
           "Harness restarted before suspension was confirmed. Automatic follow-up was revoked.";
+        if (watch.kind === "timer" && watching(watch)) {
+          watch.status = "stopped";
+          watch.resultAt = new Date(this.now()).toISOString();
+        }
         changed = true;
       }
       if (watch.delivery === "delivered") {
@@ -157,6 +162,8 @@ export class Watchers {
       )
       .map((w) =>
         Math.min(
+          // Recheck wall time after system sleep or a clock change.
+          w.kind === "timer" ? this.now() + 60_000 : Infinity,
           w.expiresAt,
           w.nextCheckAt ?? this.now(),
           w.reviewAfterMinutes !== undefined && w.armed && w.parked
@@ -173,7 +180,7 @@ export class Watchers {
         this.tick()
           .catch((error) => this.report(error))
           .finally(() => this.schedule()),
-      Math.max(1000, Math.min(...deadlines) - this.now()),
+      Math.max(1000, Math.min(2_147_483_647, Math.min(...deadlines) - this.now())),
     );
     this.timer.unref?.();
   }
@@ -254,6 +261,7 @@ export class Watchers {
         .list(chatId, input.id)
         .map((w) => ({ ...publicWatch(w), checkpoint: w.checkpoint }));
     if (name === "cancel_watch") return this.cancel(chatId, input.id);
+    if (name === "pause_until") return this.pauseUntil(chatId, input);
     if (name === "watch_github_ci") return this.create(chatId, input);
     if (name === "watch_pull_request") return this.createPull(chatId, input);
     if (name === "watch_file") return this.createFile(chatId, input);
@@ -370,7 +378,7 @@ export class Watchers {
         "Registration saved. Initial GitHub lookup is pending. Monitoring requires the Harness host to be running.",
     };
   }
-  yield(chatId, { ids, checkpoint, allowResultOnly = false }) {
+  yieldContext(chatId, checkpoint) {
     const chat = this.store.conversation(chatId),
       active = this.controller.active.get(chatId);
     if (["ask", "plan"].includes(chat.mode))
@@ -381,14 +389,37 @@ export class Watchers {
       throw new Error(
         "Handle the newer queued user instructions before yielding.",
       );
+    if (typeof checkpoint !== "string" || !checkpoint.trim() || checkpoint.length > 2000)
+      throw new Error("Give a nonempty checkpoint of at most 2,000 characters.");
+    return { chat, active };
+  }
+  pauseUntil(chatId, input) {
+    const { active } = this.yieldContext(chatId, input.checkpoint);
+    if (active.ownerPause || active.watchYield)
+      throw new Error("This turn is already suspending.");
+    const expiresAt = timerDeadline(input, this.now());
+    const admitted = this.admission(chatId, {
+      resumeOn: ["complete"],
+      continuation: input.checkpoint,
+    }, { deadline: expiresAt });
+    const watch = this.blank(chatId, admitted, {
+      kind: "timer",
+      status: "pending",
+      key: `timer:${chatId}:${active.run.id}`,
+      nextCheckAt: expiresAt,
+    });
+    this.save(watch);
+    const result = this.yield(chatId, { ids: [watch.id], checkpoint: input.checkpoint });
+    this.schedule();
+    return { ...result, until: new Date(expiresAt).toISOString() };
+  }
+  yield(chatId, { ids, checkpoint, allowResultOnly = false }) {
+    const { chat, active } = this.yieldContext(chatId, checkpoint);
     if (
       !Array.isArray(ids) ||
       !ids.length ||
       ids.length > 10 ||
-      new Set(ids).size !== ids.length ||
-      typeof checkpoint !== "string" ||
-      !checkpoint.trim() ||
-      checkpoint.length > 2000
+      new Set(ids).size !== ids.length
     )
       throw new Error(
         "Give 1–10 watcher IDs and a checkpoint under 2,000 characters.",
@@ -483,7 +514,7 @@ export class Watchers {
     // Owner pauses are Goal-only, and a Goal's running watchers serve it even
     // when a manual resume started a new request.
     for (const watch of this.records.list(chatId)) {
-      if (!watching(watch) || !watch.resumeOn?.includes("complete")) continue;
+      if (!watching(watch) || watch.kind === "timer" || !watch.resumeOn?.includes("complete")) continue;
       watch.rootId = root;
       // A review already delivered leaves the still-running watch re-armable.
       if (watch.delivery === "blocked" || watch.delivery === "delivered")
@@ -537,7 +568,7 @@ export class Watchers {
       watch.armed = false;
       if (watch.delivery !== "delivered") watch.delivery = "blocked";
       watch.reason = reason;
-      if (cancel && watching(watch)) {
+      if ((cancel || watch.kind === "timer") && watching(watch)) {
         watch.status = "stopped";
         watch.resultAt = new Date(this.now()).toISOString();
       }
@@ -559,7 +590,7 @@ export class Watchers {
     if (!matches(watch)) watch.armed = false;
     this.save(watch);
   }
-  admission(chatId, input, { local = false } = {}) {
+  admission(chatId, input, { local = false, deadline } = {}) {
     const chat = this.store.conversation(chatId),
       active = this.controller.active.get(chatId);
     if (!active || active.abort.signal.aborted)
@@ -593,9 +624,9 @@ export class Watchers {
     if (!local && (!Number.isFinite(hours) || hours < 0.25 || hours > 24))
       throw new Error("Watcher expiry must be between 0.25 and 24 hours.");
     const now = this.now();
-    const expiresAt = local
+    const expiresAt = deadline ?? (local
       ? localWatchDeadline(hours, now)
-      : now + hours * 3_600_000;
+      : now + hours * 3_600_000);
     if (
       this.records.list().filter(watching).length >= 50 ||
       this.records.list(chatId).filter(watching).length >= 10
@@ -1024,6 +1055,11 @@ export class Watchers {
       }
       if (this.startingCommands.has(watch.id)) continue;
       if (this.inFlight.has(this.checkKey(watch))) continue;
+      if (watch.kind === "timer") {
+        if (watch.expiresAt <= this.now())
+          this.finish(watch, "success", watch.reason);
+        continue;
+      }
       if (watch.expiresAt <= this.now()) {
         if (watch.kind === "command")
           jobs.push(
@@ -1264,6 +1300,10 @@ ${watch.continuation}`;
   }
   prompt(watch) {
     const kind = watch.kind ?? "ci";
+    if (kind === "timer") {
+      const deadline = new Date(watch.expiresAt).toISOString();
+      return `Timer scheduled for ${deadline}. Outcome: ${watch.status}.\n\nContinue the existing task from this checkpoint:\n${watch.checkpoint}`;
+    }
     const superseded = kind === "ci" && watch.status === "superseded";
     const evidence =
       kind === "command"
@@ -1296,6 +1336,7 @@ ${watch.continuation}`;
   displayText(id) {
     const watch = this.records.get(id);
     const kind = watch.kind ?? "ci";
+    if (kind === "timer") return "Timer elapsed. Continuing the task.";
     if (watching(watch))
       return `${kind === "file" ? `File watch for ${watch.path}` : kind === "command" ? "Command watch" : `CI watch for ${watch.repository}`} has not completed. Reviewing progress.`;
     if (kind === "command")

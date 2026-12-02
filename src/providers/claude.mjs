@@ -602,6 +602,11 @@ export async function runClaude(
           },
           list_watches: { id: z.string().optional() },
           cancel_watch: { id: z.string() },
+          pause_until: {
+            until: z.string().optional(),
+            delaySeconds: z.number().int().positive().optional(),
+            checkpoint: z.string().min(1).max(2000),
+          },
           yield_to_watch: { ids: z.array(z.string()).min(1).max(10), checkpoint: z.string().min(1).max(2000) },
           watch_pull_request: {
             repository: z.string(), pr: z.number().int().positive(),

@@ -48,6 +48,7 @@ export function watchingPhrase(chat) {
   if (kinds.size === 1 && kinds.has("command")) return "Watching command";
   if (kinds.size === 1 && kinds.has("pr")) return "Watching pull request";
   if (kinds.size === 1 && kinds.has("file")) return "Watching file";
+  if (kinds.size === 1 && kinds.has("timer")) return "Waiting for timer";
   return "Watching";
 }
 export function waitingPhrase(chat) {
@@ -56,6 +57,7 @@ export function waitingPhrase(chat) {
   if (kinds.size === 1 && kinds.has("command")) return "Waiting for command";
   if (kinds.size === 1 && kinds.has("pr")) return "Waiting for pull request";
   if (kinds.size === 1 && kinds.has("file")) return "Waiting for file";
+  if (kinds.size === 1 && kinds.has("timer")) return "Waiting for timer";
   return "Waiting";
 }
 export function chatMarker(chat) {

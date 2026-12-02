@@ -2463,10 +2463,10 @@ export class Controller extends EventEmitter {
       this.scheduleProviderRefresh();
     }
     if (active?.watchYield && !parked) {
-      this.watchers.invalidate(chat.id, "The turn did not confirm suspension. CI will only notify.");
+      this.watchers.invalidate(chat.id, "The turn did not confirm suspension. Automatic follow-up was revoked.");
       if (!active.cancelled && !usageStopReason && !billingStop) {
         status = "failed";
-        error ||= "The agent did not confirm suspension. CI is notification only; continue manually.";
+        error ||= "The agent did not confirm suspension. Continue manually.";
       }
     }
     if (

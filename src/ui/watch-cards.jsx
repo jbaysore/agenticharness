@@ -18,6 +18,11 @@ const ciLabels = {
   stopped: "Watch cancelled",
 };
 const kindLabels = {
+  timer: {
+    pending: "Waiting for timer",
+    success: "Timer elapsed",
+    stopped: "Timer cancelled",
+  },
   command: {
     registering: "Starting command",
     pending: "Waiting for command",
@@ -59,8 +64,14 @@ const ringFor = (watch) =>
     command: "Watching command",
     pr: "Watching pull request",
     file: "Watching file",
+    timer: "Waiting for timer",
   })[watch.kind] ?? "Watching CI";
 const titleFor = (watch) => {
+  if (watch.kind === "timer")
+    return new Date(watch.expiresAt).toLocaleString(undefined, {
+      dateStyle: "medium",
+      timeStyle: "long",
+    });
   if (watch.kind === "command")
     return (watch.command ?? "").split("\n")[0].slice(0, 160);
   if (watch.kind === "file") return watch.path;
@@ -77,18 +88,18 @@ const time = (at) =>
 // Cards render inline with their turn, so the chat polls once for all of them.
 export function useWatchPolling(chat, reload, report) {
   const ongoing = (chat?.watches ?? []).some(pending);
-  const local = (chat?.watches ?? []).some(
-    (w) => pending(w) && ["command", "file"].includes(w.kind),
+  const frequent = (chat?.watches ?? []).some(
+    (w) => pending(w) && ["command", "file", "timer"].includes(w.kind),
   );
   useEffect(() => {
     if (!ongoing) return;
     // Read host bookkeeping, never force another GitHub check or model turn.
     const timer = setInterval(
       () => reload(chat.id).catch(report),
-      local ? 5_000 : 60_000,
+      frequent ? 5_000 : 60_000,
     );
     return () => clearInterval(timer);
-  }, [chat?.id, ongoing, local, reload, report]);
+  }, [chat?.id, ongoing, frequent, reload, report]);
 }
 
 export function WatchCards({ chat, watches = [], reload, refresh, report }) {
@@ -122,6 +133,7 @@ export function WatchCards({ chat, watches = [], reload, refresh, report }) {
       {watches.map((watch) => {
         const live = pending(watch) && !chat.activeRun;
         const overdue =
+          watch.kind !== "timer" &&
           pending(watch) &&
           watch.nextCheckAt &&
           now - watch.nextCheckAt > 30_000;
@@ -159,7 +171,11 @@ export function WatchCards({ chat, watches = [], reload, refresh, report }) {
                 </code>
               )}
             </div>
-            {pending(watch) ? (
+            {watch.kind === "timer" ? (
+              pending(watch) && watch.armed && (
+                <p className="watch-times">Automatic continuation is armed.</p>
+              )
+            ) : pending(watch) ? (
               <p className="watch-times">
                 Host checks use no model calls.
                 {watch.armed

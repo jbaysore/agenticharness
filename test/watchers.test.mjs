@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { Store } from "../src/core/store.mjs";
 import { Controller } from "../src/core/controller.mjs";
 import { prepareWatchedCommand } from "../src/core/command-tool.mjs";
+import { timerDeadline } from "../src/core/watch-tools.mjs";
 import { blockingGoals } from "../src/core/goals.mjs";
 import {
   quietReviewInterval,
@@ -430,8 +431,10 @@ test("cancel and new instructions during an outstanding poll cannot be overwritt
   }
 });
 
-for (const provider of ["codex", "claude"])
-  test(`${provider}: yield closes a Goal before parking, preserves its objective and resumes once`, async () => {
+for (const [provider, timer] of [
+  ["codex", false], ["claude", false], ["codex", true], ["claude", true],
+])
+  test(`${provider}: ${timer ? "timer" : "watch yield"} preserves the parked Goal and resumes once`, async () => {
     const f = fixture({ mode: "goal", provider });
     try {
       let calls = 0,
@@ -447,21 +450,41 @@ for (const provider of ["codex", "claude"])
         }
         const yieldTurn = async () => {
           ctx.goalState("active", "Ship passing CI");
-          watch = await ctx.history("watch_github_ci", {
-            repository: "owner/repo",
-            commit: sha,
-            resumeOn: ["complete"],
-            continuation: "Fix CI if needed and assess the saved goal.",
-          });
-          assert.equal(
-            (
-              await ctx.history("yield_to_watch", {
-                ids: [watch.id],
-                checkpoint: "Pushed the tested change.",
-              })
-            ).parked,
-            true,
-          );
+          if (timer) {
+            const delaySeconds = 30 * 86_400;
+            const paused = await ctx.history("pause_until", {
+              delaySeconds,
+              checkpoint: "Pushed the tested change. Assess the saved goal.",
+            });
+            assert.equal(paused.parked, true);
+            watch = f.store.watchStore.get(paused.ids[0]);
+            assert.equal(Date.parse(paused.until), f.now + delaySeconds * 1000);
+            f.advance(delaySeconds * 1000 - 1);
+            await f.controller.watchers.tick();
+            assert.equal(f.store.watchStore.get(watch.id).status, "pending");
+            f.advance(1);
+            await f.controller.watchers.tick();
+            const elapsed = f.store.watchStore.get(watch.id);
+            assert.equal(elapsed.status, "success");
+            assert.equal(elapsed.delivery, "none");
+            assert.equal(calls, 1);
+          } else {
+            watch = await ctx.history("watch_github_ci", {
+              repository: "owner/repo",
+              commit: sha,
+              resumeOn: ["complete"],
+              continuation: "Fix CI if needed and assess the saved goal.",
+            });
+            assert.equal(
+              (
+                await ctx.history("yield_to_watch", {
+                  ids: [watch.id],
+                  checkpoint: "Pushed the tested change.",
+                })
+              ).parked,
+              true,
+            );
+          }
           assert.equal(
             f.store.conversation(f.chat.id).sessions[provider].goal.status,
             "active",
@@ -523,9 +546,11 @@ for (const provider of ["codex", "claude"])
       );
       assert.equal(blockingGoals(f.store.conversation(f.chat.id)).length, 0);
       assert.equal(f.controller.active.size, 0);
-      f.result = terminal("failure");
-      await f.controller.watchers.tick();
-      f.advance();
+      if (!timer) {
+        f.result = terminal("failure");
+        await f.controller.watchers.tick();
+        f.advance();
+      }
       await f.controller.watchers.tick();
       await finishRuns(f.controller);
       assert.equal(calls, 2);
@@ -535,8 +560,8 @@ for (const provider of ["codex", "claude"])
       if (provider === "claude") {
         const prompt = await claudeContent(followup);
         assert.equal(prompt.split(followup.text).length - 1, 1);
-        assert.match(prompt, /Outcome: failure/);
-        assert.match(prompt, /Fix CI if needed and assess the saved goal/);
+        assert.match(prompt, timer ? /Outcome: success/ : /Outcome: failure/);
+        assert.match(prompt, timer ? /Assess the saved goal/ : /Fix CI if needed and assess the saved goal/);
         assert.match(
           claudeGoalContext(followup),
           /Full Harness Goal \(binding objective\):\nShip passing CI/,
@@ -903,6 +928,77 @@ test("watcher-triggered agents run independently across chats and each request c
   } finally {
     stop.resolve();
     await f.close();
+  }
+});
+
+test("timer deadlines accept explicit offsets and reject invalid or elapsed times", () => {
+  const now = Date.parse("2026-12-02T15:00:00Z");
+  const until = "2026-12-03T10:15:00-06:00";
+  assert.equal(timerDeadline({ until }, now), Date.parse("2026-12-03T16:15:00Z"));
+  assert.equal(timerDeadline({ delaySeconds: 60 }, now), now + 60_000);
+  for (const input of [
+    {}, { until, delaySeconds: 60 }, { until: "2026-12-03T16:15:00" },
+    { until: "2027-02-29T16:15:00Z" }, { until: "2026-12-02T15:00:00Z" },
+    { delaySeconds: 0 }, { delaySeconds: 1.5 }, { delaySeconds: Number.MAX_SAFE_INTEGER },
+  ]) assert.throws(() => timerDeadline(input, now));
+});
+
+test("overdue timers recover after restart while cancelled and capped timers stay silent", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "harness-timer-"));
+  const path = join(directory, "workspace.sqlite");
+  let f = fixture({ path });
+  try {
+    const ids = {};
+    f.controller.runners.codex = async (ctx) => {
+      const paused = await ctx.history("pause_until", {
+        until: new Date(f.now + 60_000).toISOString(),
+        checkpoint: "Check the trial state.",
+      });
+      ids[ctx.text] = paused.ids[0];
+      await new Promise((resolve) =>
+        ctx.signal.addEventListener("abort", resolve, { once: true }),
+      );
+      ctx.watchParked();
+      return { status: "cancelled" };
+    };
+    for (const text of ["resume", "cancel", "cap"]) {
+      const chat = f.store.createConversation({
+        projectId: f.chat.project_id,
+        mode: "default",
+        provider: "codex",
+        model: "fixture",
+      });
+      f.controller.send(chat.id, { actionId: randomUUID(), text, provider: "codex", model: "fixture" });
+      await finishRuns(f.controller);
+    }
+    const cancelled = f.store.watchStore.get(ids.cancel);
+    f.controller.watchers.cancel(cancelled.chatId, cancelled.id);
+    const capped = f.store.watchStore.get(ids.cap);
+    for (let i = 0; i < 3; i++) {
+      const prior = { ...capped, id: randomUUID(), status: "stopped", armed: false };
+      f.store.watchStore.save(prior);
+      assert.ok(f.store.watchStore.reserve(prior));
+    }
+    await f.close();
+    f = fixture({ path });
+    f.advance(120_000);
+    let calls = 0;
+    f.controller.runners.codex = async (ctx) => {
+      calls++;
+      assert.match(ctx.text, /Check the trial state/);
+      return { status: "completed" };
+    };
+    await f.controller.watchers.tick();
+    await finishRuns(f.controller);
+    await f.controller.watchers.tick();
+    assert.equal(calls, 1);
+    assert.equal(f.store.watchStore.get(ids.resume).delivery, "delivered");
+    assert.equal(f.store.watchStore.get(ids.cancel).status, "stopped");
+    assert.match(f.store.watchStore.get(ids.cap).deliveryReason, /Three automatic continuations/);
+    assert.equal(f.reads, 0);
+  } finally {
+    await f.close();
+    await rm(directory, { recursive: true, force: true });
   }
 });
 

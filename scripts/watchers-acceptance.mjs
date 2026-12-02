@@ -119,6 +119,16 @@ app.controller.runners.codex = async (ctx) => {
       ctx.watchParked();
       return { status: "cancelled" };
     }
+  } else if (ctx.text === "Pause for timer") {
+    watch = await ctx.history("pause_until", {
+      until: new Date(now + 86_400_000).toISOString(),
+      checkpoint: "Check the trial after the deadline.",
+    });
+    await new Promise((resolve) =>
+      ctx.signal.addEventListener("abort", resolve, { once: true }),
+    );
+    ctx.watchParked();
+    return { status: "cancelled" };
   } else if (ctx.text === "Register local watches") {
     await ctx.history("watch_command", {
       command: "echo watched",
@@ -182,7 +192,7 @@ app.controller.runners.codex = async (ctx) => {
   }
   return { status: "completed" };
 };
-const create = async (title, chatMode = "default") => {
+const create = async (title, chatMode = "default", text = "Register CI") => {
   const chat = app.store.createConversation({
     projectId: project.id,
     title,
@@ -192,7 +202,7 @@ const create = async (title, chatMode = "default") => {
   });
   app.controller.send(chat.id, {
     actionId: randomUUID(),
-    text: "Register CI",
+    text,
     mode: chatMode,
     provider: "codex",
     model: "fixture",
@@ -412,6 +422,23 @@ try {
     path: ".local/screenshots/watchers-progress-mobile.png",
     fullPage: true,
   });
+  expect(errors).toEqual([]);
+  const timerChat = await create("Wait until tomorrow", "default", "Pause for timer");
+  const timer = app.store.watchStore.get(watch.ids[0]);
+  await page.goto(`${app.runtime.origin}/?chat=${timerChat.id}`);
+  const deadlineLabel = await page.evaluate((deadline) =>
+    new Date(deadline).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "long" }),
+    timer.expiresAt,
+  );
+  await expect(cards).toContainText("Waiting for timer");
+  await expect(cards).toContainText(deadlineLabel);
+  await expect(cards).toContainText("Automatic continuation is armed.");
+  await cards.getByRole("button", { name: "Cancel watch", exact: true }).click();
+  await expect(cards).toContainText("Timer cancelled");
+  const callsBeforeDeadline = modelCalls;
+  now = timer.expiresAt + 1;
+  await app.controller.watchers.tick();
+  expect(modelCalls).toBe(callsBeforeDeadline);
   expect(errors).toEqual([]);
   console.log(
     `Watcher acceptance passed: ${reads} host polls, notification-only completion, unread results, reload, manual continuation, cancellation, Goal suspension/resumption, live command and file progress, failed follow-up and mobile layout. Providers and CI were simulated.`,
