@@ -55,7 +55,15 @@ import { placeWatches } from "./watch-order.mjs";
 // A turn's byline names the agent once, and the model only when it changed.
 // Below it the turn reads in order: short progress updates, each followed by
 // the work it led to, then the closing reply.
-function Conversation({ chat, onOpenWork, watchCards }) {
+// The transcript only depends on the chat. Typing, context readings and other
+// chats' updates re-render the pane around it without rebuilding every turn.
+// The callbacks behave the same from render to render, so a newer copy of one
+// alone is no reason to render again.
+const Conversation = React.memo(
+  ConversationView,
+  (previous, next) => previous.chat === next.chat,
+);
+function ConversationView({ chat, onOpenWork, watchCards }) {
   const turns = [],
     placed = placeWatches(chat.messages, chat.watches);
   for (const m of chat.messages) {

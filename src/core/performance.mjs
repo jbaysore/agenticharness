@@ -10,6 +10,8 @@ export function timingRoute(path) {
   if (/^\/api\/chats\/[^/]+$/.test(path)) return "/api/chats/:id";
   if (/^\/api\/chats\/[^/]+\/cancel$/.test(path))
     return "/api/chats/:id/cancel";
+  if (/^\/api\/chats\/[^/]+\/reliability$/.test(path))
+    return "/api/chats/:id/reliability";
   if (
     ["/api/state", "/api/directories", "/api/chats", "/api/projects"].includes(
       path,

@@ -13,6 +13,8 @@ import {
 } from "./goals.mjs";
 import { isUsageExhausted } from "../security/billing.mjs";
 import { WatchStore } from "./watch-store.mjs";
+import { Worker } from "node:worker_threads";
+import { coveredFrom, nextUncovered, setupEventKinds } from "./event-kinds.mjs";
 
 const historyScopes = ["none", "project", "all"];
 // A chat's newest run is its only possible active one: createRun refuses a second.
@@ -69,12 +71,16 @@ function summarize(row) {
   };
 }
 
+const RELIABILITY_TOOL_KINDS =
+  "'tool','tool-result','tool_call','tool_call_update','land-result'";
+
 export class Store {
   constructor(path) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+    this.path = path;
     this.db = new DatabaseSync(path);
     this.db.exec(`
-      PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
+      PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA cache_size=-65536;
       CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL UNIQUE, repositories TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), title TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, effort TEXT, scope TEXT NOT NULL DEFAULT 'all', sessions TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id), action_id TEXT NOT NULL UNIQUE, provider TEXT NOT NULL, model TEXT NOT NULL, status TEXT NOT NULL, native_turn_id TEXT, created_at TEXT NOT NULL, ended_at TEXT);
@@ -121,6 +127,7 @@ export class Store {
       CREATE INDEX IF NOT EXISTS queued_inputs_conversation ON queued_inputs(conversation_id, position);
     `);
     this.watchStore = new WatchStore(this.db);
+    this.eventKindsCutover = setupEventKinds(this.db);
     const columns = (table) =>
       this.db
         .prepare(`PRAGMA table_info(${table})`)
@@ -209,7 +216,32 @@ export class Store {
   }
 
   close() {
+    this.indexer?.terminate();
+    this.indexer = null;
     this.db.close();
+  }
+  // Indexes history from before the event index existed, off the event loop.
+  startEventIndexing({ log = () => {} } = {}) {
+    if (this.path === ":memory:" || this.indexer || !nextUncovered(this.db, this.eventKindsCutover)) return;
+    this.indexer = new Worker(new URL("./event-kinds-worker.mjs", import.meta.url), {
+      workerData: { path: this.path, cutover: this.eventKindsCutover },
+    });
+    this.indexer.unref();
+    this.indexer.on("message", (message) => {
+      if (message.done) log(`Event index covered ${message.chats} chats in ${message.ms} ms`);
+      if (message.error) log("Event indexing stopped: " + message.error);
+    });
+    this.indexer.on("error", (error) => log("Event indexing stopped: " + error.message));
+    this.indexer.on("exit", () => (this.indexer = null));
+  }
+  // Index this chat's history next, since someone is looking at it.
+  prioritizeEventIndexing(conversationId) {
+    if (this.indexer && this.indexedFrom(conversationId) > 0)
+      this.indexer.postMessage({ prioritize: conversationId });
+  }
+  // A chat's events from this id on are in event_kinds.
+  indexedFrom(conversationId) {
+    return coveredFrom(this.db, this.eventKindsCutover, conversationId);
   }
   repairReplayedGoalUsageStops() {
     // Older hosts latched a resumed Codex Goal's historical usageLimited
@@ -1144,12 +1176,31 @@ export class Store {
     const chat = this.conversation(id);
     if (!chat) throw new Error("Conversation not found");
     chat.timingIncomplete = !!this.db.prepare("SELECT 1 FROM messages WHERE conversation_id=? AND run_id IS NULL LIMIT 1").get(id);
-    const runs = this.db.prepare(`SELECT r.*, (SELECT MAX(e.created_at) FROM events e WHERE e.run_id=r.id AND e.type IN ('text','work','context-usage')) AS last_progress_at FROM runs r WHERE conversation_id=? ORDER BY created_at,rowid`).all(id);
-    const events = this.db.prepare(`SELECT * FROM events WHERE conversation_id=? AND (
-      type='reliability-transition' OR
-      (type='context-usage' AND id IN (SELECT MAX(id) FROM events WHERE conversation_id=? AND type='context-usage' AND json_extract(payload,'$.state')='ready' GROUP BY run_id)) OR
-      (type='work' AND (json_extract(payload,'$.kind')='host-command' OR (run_id IN (SELECT id FROM runs WHERE conversation_id=? ORDER BY created_at DESC LIMIT 30) AND json_extract(payload,'$.kind') IN ('tool','tool-result','tool_call','tool_call_update','land-result'))))
-    ) ORDER BY id`).all(id, id, id).map((e) => ({ id: e.id, type: e.type, payload: JSON.parse(e.payload), runId: e.run_id, createdAt: e.created_at }));
+    // Each type's latest time comes straight from the index, without a scan.
+    const runs = this.db.prepare(`SELECT r.*, (SELECT MAX(t) FROM (
+        SELECT MAX(e.created_at) AS t FROM events e WHERE e.run_id=r.id AND e.type='text' UNION ALL
+        SELECT MAX(e.created_at) FROM events e WHERE e.run_id=r.id AND e.type='work' UNION ALL
+        SELECT MAX(e.created_at) FROM events e WHERE e.run_id=r.id AND e.type='context-usage')) AS last_progress_at
+      FROM runs r WHERE conversation_id=? ORDER BY created_at,rowid`).all(id);
+    // Indexed events come from event_kinds; only history the background
+    // indexer has not reached yet is read through payloads.
+    const events = this.db.prepare(`WITH recent AS MATERIALIZED (
+        SELECT id FROM runs WHERE conversation_id=:id ORDER BY created_at DESC LIMIT 30
+      ), ready AS (
+        SELECT MAX(event_id) AS id FROM (
+          SELECT event_id, run_id FROM event_kinds WHERE conversation_id=:id AND type='context-usage' AND kind='ready' AND event_id>=:from
+          UNION ALL
+          SELECT id, run_id FROM events WHERE conversation_id=:id AND type='context-usage' AND id<:from AND json_extract(payload,'$.state')='ready'
+        ) GROUP BY run_id
+      ), picked AS (
+        SELECT id FROM events WHERE conversation_id=:id AND type='reliability-transition'
+        UNION SELECT id FROM ready
+        UNION SELECT event_id FROM event_kinds WHERE conversation_id=:id AND type='work' AND event_id>=:from
+          AND (kind='host-command' OR (kind IN (${RELIABILITY_TOOL_KINDS}) AND run_id IN recent))
+        UNION SELECT id FROM events WHERE conversation_id=:id AND type='work' AND id<:from
+          AND (json_extract(payload,'$.kind')='host-command' OR (run_id IN recent AND json_extract(payload,'$.kind') IN (${RELIABILITY_TOOL_KINDS})))
+      )
+      SELECT e.* FROM picked p JOIN events e ON e.id=p.id ORDER BY e.id`).all({ id, from: this.indexedFrom(id) }).map((e) => ({ id: e.id, type: e.type, payload: JSON.parse(e.payload), runId: e.run_id, createdAt: e.created_at }));
     const actions = this.db.prepare("SELECT payload,created_at FROM reliability_actions WHERE conversation_id=? ORDER BY rowid").all(id).map((a) => ({ ...JSON.parse(a.payload), createdAt: a.created_at }));
     return { chat, runs, events, actions, lastEventId: this.latestEventId() };
   }
@@ -1277,24 +1328,37 @@ export class Store {
       .prepare(
         // Drive both lookups from recent runs to skip older event payloads.
         // A reply's first text event is enough to place the steps after it.
+        // Indexed events come from event_kinds; only history the background
+        // indexer has not reached yet is read through payloads.
         `WITH recent AS MATERIALIZED (
-          SELECT id, status FROM runs WHERE conversation_id=? ORDER BY created_at DESC LIMIT 30
+          SELECT id, status FROM runs WHERE conversation_id=:id ORDER BY created_at DESC LIMIT 30
         ), first_text AS (
-          SELECT MIN(e.id) AS id
+          SELECT MIN(id) AS id FROM (
+            SELECT k.event_id AS id, k.ref
+            FROM recent r CROSS JOIN event_kinds k INDEXED BY event_kinds_run
+            WHERE k.run_id=r.id AND k.type='text' AND k.conversation_id=:id AND k.event_id>=:from
+            UNION ALL
+            SELECT e.id, json_extract(e.payload,'$.messageId')
+            FROM recent r CROSS JOIN events e INDEXED BY events_run_type_time
+            WHERE e.run_id=r.id AND e.type='text' AND e.conversation_id=:id AND e.id<:from
+          ) GROUP BY ref
+        ), picked AS (
+          SELECT k.event_id AS id
+          FROM recent r CROSS JOIN event_kinds k INDEXED BY event_kinds_run
+          WHERE k.run_id=r.id AND k.type='work' AND k.conversation_id=:id AND k.event_id>=:from
+          UNION ALL
+          SELECT e.id
           FROM recent r CROSS JOIN events e INDEXED BY events_run_type_time
-          WHERE e.run_id=r.id AND e.type='text' AND e.conversation_id=?
-          GROUP BY json_extract(e.payload,'$.messageId')
+          WHERE e.run_id=r.id AND e.type='work' AND e.conversation_id=:id AND e.id<:from
+            AND json_extract(e.payload,'$.kind') NOT IN ('command-output','token-usage')
+          UNION ALL
+          SELECT id FROM first_text
         )
         SELECT e.id AS id, e.run_id, e.type, e.payload, r.status
-        FROM recent r CROSS JOIN events e INDEXED BY events_run_type_time
-        WHERE e.run_id=r.id AND e.type='work' AND e.conversation_id=?
-          AND json_extract(e.payload,'$.kind') NOT IN ('command-output','token-usage')
-        UNION ALL
-        SELECT e.id, e.run_id, e.type, e.payload, r.status
-        FROM first_text f JOIN events e ON e.id=f.id JOIN recent r ON r.id=e.run_id
+        FROM picked p JOIN events e ON e.id=p.id JOIN recent r ON r.id=e.run_id
         ORDER BY id`,
       )
-      .all(conversationId, conversationId, conversationId)) {
+      .all({ id: conversationId, from: this.indexedFrom(conversationId) })) {
       const run = (byRun[e.run_id] ??= { status: e.status, payloads: [] });
       run.payloads.push({ id: e.id, type: e.type, payload: JSON.parse(e.payload) });
     }
@@ -1371,14 +1435,14 @@ export class Store {
   }
   // The plan the latest finished run left for the user to confirm or revise.
   // A plan approved during the run, or one carried out by a Goal, is not open.
-  openPlan(conversationId) {
+  openPlan(conversationId, plans) {
     const run = this.db
       .prepare(
         "SELECT id, status, mode FROM runs WHERE conversation_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1",
       )
       .get(conversationId);
     if (!run || run.status !== "completed" || run.mode === "goal") return null;
-    const plan = this.proposedPlans(conversationId)[run.id];
+    const plan = (plans ?? this.proposedPlans(conversationId))[run.id];
     if (!plan?.trim()) return null;
     const approved = this.db
       .prepare(
@@ -1400,14 +1464,15 @@ export class Store {
   }
   conversationSnapshot(id) {
     const status = this.conversationStatus(id);
+    const proposedPlans = this.proposedPlans(id);
     return {
       ...this.conversation(id),
       ...status,
       contextByProvider: this.contextByProvider(id),
       messages: this.messages(id),
-      proposedPlans: this.proposedPlans(id),
+      proposedPlans,
       planReviews: this.planReviews(id),
-      openPlan: this.openPlan(id),
+      openPlan: this.openPlan(id, proposedPlans),
       queue: this.queuedInputs(id),
       watches: this.watchStore.list(id).map(({ checkpoint, rootId, originRunId, runner, ...watch }) => watch),
       approvals: this.pendingApprovals(id),

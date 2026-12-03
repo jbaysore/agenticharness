@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { setImmediate as tick } from "node:timers/promises";
 import { Store } from "../src/core/store.mjs";
+import { backfillBatch, nextUncovered } from "../src/core/event-kinds.mjs";
 import { createHarness } from "../src/server.mjs";
 import {
   appendDiagnosticRecord,
@@ -77,7 +78,7 @@ test("saved steps use run and type lookups to skip older chat history", (t) => {
   const prepare = store.db.prepare;
   let query, controlQuery;
   t.mock.method(store.db, "prepare", function (sql) {
-    if (sql.includes("SELECT e.id, e.run_id")) query = sql;
+    if (sql.includes("first_text AS")) query = sql;
     if (sql.includes("SELECT payload FROM events WHERE run_id=?"))
       controlQuery = sql;
     return prepare.call(this, sql);
@@ -85,10 +86,16 @@ test("saved steps use run and type lookups to skip older chat history", (t) => {
   assert.deepEqual(store.steps(chat.id), expected);
   const plan = prepare
     .call(store.db, "EXPLAIN QUERY PLAN " + query)
-    .all(chat.id, chat.id, chat.id);
+    .all({ id: chat.id, from: 1 });
   assert.equal(
     plan.filter((row) =>
       row.detail.includes("SEARCH e USING INDEX events_run_type_time (run_id=? AND type=?)"),
+    ).length,
+    2,
+  );
+  assert.equal(
+    plan.filter((row) =>
+      row.detail.includes("SEARCH k USING INDEX event_kinds_run (run_id=? AND type=? AND event_id>?)"),
     ).length,
     2,
   );
@@ -100,6 +107,120 @@ test("saved steps use run and type lookups to skip older chat history", (t) => {
     controlPlan.some((row) =>
       /USING INDEX events_run_control/.test(row.detail),
     ),
+  );
+});
+
+test("chat reads match at every stage of indexing older history", (t) => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const project = store.addProject("Fixture", process.cwd());
+  const chat = store.createConversation({ projectId: project.id });
+  const other = store.createConversation({ projectId: project.id });
+  const runs = [];
+  const add = (runId, type, payload) =>
+    store.appendEvent(chat.id, runId, type, payload);
+  for (let n = 0; n < 34; n++) {
+    const run = store.createRun({
+      conversationId: chat.id,
+      actionId: "index-" + n,
+      provider: "codex",
+      model: "fixture",
+      text: "Work",
+    });
+    store.db
+      .prepare("UPDATE runs SET created_at=? WHERE id=?")
+      .run(new Date(Date.UTC(2024, 0, 1, 0, n)).toISOString(), run.id);
+    runs.push(run);
+    add(run.id, "text", { messageId: "reply-" + n, delta: "Start" });
+    add(run.id, "work", { kind: "host-command", id: "c" + n, command: "node -v", status: "ok" });
+    for (let k = 0; k < 6; k++)
+      add(run.id, "work", { kind: "command-output", itemId: "c" + n, delta: "out" });
+    add(run.id, "work", { kind: "tool", id: "t" + n, name: "Read" });
+    add(run.id, "work", { kind: "token-usage", total: n });
+    add(run.id, "context-usage", { provider: "codex", sessionId: "s", state: "ready", used: n });
+    add(run.id, "context-usage", { provider: "codex", sessionId: "s", state: "updating" });
+    add(run.id, "text", { messageId: "reply-" + n, delta: " more" });
+    add(run.id, "work", { kind: "tool-result", id: "t" + n });
+    // A reply that straddles where indexing begins.
+    if (n === runs.length - 1) add(run.id, "text", { messageId: "late", delta: "x" });
+    store.setRun(run.id, "completed");
+  }
+  store.appendEvent(other.id, runs[0].id, "work", { kind: "host-command", id: "elsewhere" });
+  const read = () => {
+    const { events, runs } = store.reliabilityData(chat.id);
+    return { events, runs, steps: store.steps(chat.id) };
+  };
+  const expected = read();
+  assert.ok(expected.events.some((e) => e.payload.id === "c0"));
+  assert.ok(!expected.events.some((e) => e.payload.kind === "command-output"));
+  // Pretend most of this history predates the index.
+  const late = runs.at(-1);
+  const cutover = store.latestEventId();
+  store.db.prepare("DELETE FROM event_kinds WHERE event_id<=?").run(cutover);
+  store.db.prepare("UPDATE event_kinds_meta SET cutover=?").run(cutover);
+  store.eventKindsCutover = cutover;
+  add(late.id, "text", { messageId: "late", delta: "y" });
+  add(late.id, "work", { kind: "host-command", id: "after", command: "node -v", status: "ok" });
+  const after = read();
+  assert.ok(after.events.some((e) => e.payload.id === "after"));
+  const compare = () => assert.deepEqual(read(), after);
+  compare();
+  let batches = 0;
+  while (backfillBatch(store.db, cutover, chat.id, 25)) {
+    batches++;
+    assert.ok(store.indexedFrom(chat.id) > 0);
+    compare();
+  }
+  assert.ok(batches > 5);
+  assert.equal(store.indexedFrom(chat.id), 0);
+  compare();
+  assert.equal(nextUncovered(store.db, cutover), other.id);
+  assert.equal(backfillBatch(store.db, cutover, other.id, 25), false);
+  assert.equal(nextUncovered(store.db, cutover), null);
+  // Fully indexed reads never scan event payloads.
+  const prepare = store.db.prepare;
+  const queries = [];
+  t.mock.method(store.db, "prepare", function (sql) {
+    queries.push(sql);
+    return prepare.call(this, sql);
+  });
+  store.reliabilityData(chat.id);
+  const query = queries.find((sql) => sql.includes("picked AS"));
+  const plan = prepare
+    .call(store.db, "EXPLAIN QUERY PLAN " + query)
+    .all({ id: chat.id, from: 0 })
+    .map((row) => row.detail);
+  assert.ok(!plan.some((d) => /USING INDEX events_conversation \(/.test(d)), plan.join("\n"));
+  assert.ok(plan.some((d) => /event_kinds_conversation/.test(d)), plan.join("\n"));
+});
+
+test("older history is indexed by a background worker", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "harness-index-"));
+  const path = join(dir, "workspace.sqlite");
+  let store = new Store(path);
+  const project = store.addProject("Fixture", dir);
+  const chats = [0, 1].map(() =>
+    store.createConversation({ projectId: project.id }),
+  );
+  for (const chat of chats)
+    for (let n = 0; n < 1200; n++)
+      store.appendEvent(chat.id, null, "work", { kind: n % 3 ? "command-output" : "tool", id: String(n) });
+  store.db.exec("DELETE FROM event_kinds");
+  store.db.prepare("UPDATE event_kinds_meta SET cutover=?").run(store.latestEventId());
+  store.close();
+  store = new Store(path);
+  t.after(async () => {
+    store.close();
+    await rm(dir, { recursive: true, force: true, maxRetries: 10 });
+  });
+  assert.ok(store.indexedFrom(chats[0].id) > 0);
+  const logged = Promise.withResolvers();
+  store.startEventIndexing({ log: logged.resolve });
+  assert.match(await logged.promise, /Event index covered 2 chats/);
+  for (const chat of chats) assert.equal(store.indexedFrom(chat.id), 0);
+  assert.equal(
+    store.db.prepare("SELECT COUNT(*) AS n FROM event_kinds").get().n,
+    800,
   );
 });
 
@@ -299,6 +420,7 @@ test("performance diagnostics record bounded metadata and separate HTTP from eve
     assert.equal(rows.at(-1).route, "/api/chats/:id/status");
     assert.doesNotMatch(JSON.stringify(rows), /private/);
     assert.equal(timingRoute("/api/file/private-name"), "/api/other");
+    assert.equal(timingRoute("/api/chats/private-id/reliability"), "/api/chats/:id/reliability");
     await assert.rejects(
       diagnostics.measure("context-preparation", () =>
         Promise.reject(new Error("fixture")),

@@ -360,21 +360,77 @@ function App() {
     ensureReady: ensureRestartReady,
     onDismiss: loadDeferredRestartChats,
   });
+  // Latest values for callbacks that must not change identity.
+  const live = useRef({});
+  live.current = { chats, conversations: state.conversations, view };
+  // Recently closed chats, so reopening one shows it at once.
+  const closedChats = useRef(new Map());
+  const [loadingChats, setLoadingChats] = useState(() => new Set());
+  const opening = useRef(0);
+  // The view switches at once. A chat that is already open is live and needs
+  // no reload; otherwise its pane shows a recent copy or a loading state until
+  // the snapshot arrives.
   const openChat = useCallback(
-    async (id, beside = false) => {
-      const next = admit(await api("/api/chats/" + id));
-      setView((current) =>
-        beside
-          ? openBeside(current, id, next.project_id, limit.current)
-          : openInFocused(current, id, next.project_id),
-      );
-      const folder = folderOfChat(next);
-      setSelectedProject(folder);
-      setExpandedFolders((saved) =>
-        changeFolders(saved, folder, folder, "expand"),
-      );
-      setSidebar(false);
-      return next;
+    async (id, beside = false, known = null) => {
+      const place = (chat) => {
+        setView((current) =>
+          beside
+            ? openBeside(current, id, chat.project_id, limit.current)
+            : openInFocused(current, id, chat.project_id),
+        );
+        const folder = folderOfChat(chat);
+        setSelectedProject(folder);
+        setExpandedFolders((saved) =>
+          changeFolders(saved, folder, folder, "expand"),
+        );
+        setSidebar(false);
+      };
+      if (known) {
+        const next = admit(known);
+        place(next);
+        return next;
+      }
+      const open = live.current.chats[id];
+      if (open && tracked.current.has(id)) {
+        place(open);
+        return open;
+      }
+      const sequence = ++opening.current;
+      const cached = closedChats.current.get(id);
+      const summary =
+        cached ?? live.current.conversations.find((c) => c.id === id);
+      if (cached)
+        setChats((all) => (all[id] ? all : { ...all, [id]: cached }));
+      else if (summary)
+        setLoadingChats((ids) => new Set(ids).add(id));
+      if (summary) place(summary);
+      try {
+        const next = await api("/api/chats/" + id);
+        // A quicker click elsewhere already replaced this chat.
+        if (
+          summary &&
+          sequence !== opening.current &&
+          !live.current.view.panes.some((p) => p.chatId === id)
+        )
+          return next;
+        admit(next);
+        if (!summary) place(next);
+        return next;
+      } catch (error) {
+        if (summary)
+          setView((current) => {
+            const pane = current.panes.find((p) => p.chatId === id);
+            return pane ? closePane(current, pane.key) : current;
+          });
+        throw error;
+      } finally {
+        setLoadingChats((ids) => {
+          if (!ids.has(id)) return ids;
+          const rest = new Set(ids);
+          rest.delete(id);
+          return rest;
+        });
+      }
     },
     [admit],
   );
@@ -396,9 +452,15 @@ function App() {
       }
     setChats((all) => {
       const kept = Object.entries(all).filter(([id]) => open.has(id));
-      return kept.length === Object.keys(all).length
-        ? all
-        : Object.fromEntries(kept);
+      if (kept.length === Object.keys(all).length) return all;
+      for (const [id, chat] of Object.entries(all)) {
+        if (open.has(id)) continue;
+        closedChats.current.delete(id);
+        closedChats.current.set(id, chat);
+      }
+      for (const id of closedChats.current.keys())
+        if (closedChats.current.size > 8) closedChats.current.delete(id);
+      return Object.fromEntries(kept);
     });
     if (!ready) return;
     for (const id of closed)
@@ -669,7 +731,17 @@ function App() {
         setState((s) => ({ ...s, selfRestart: e.payload }));
         if (e.payload?.status === "updated") checkBuild();
       }
+      // Marking a chat read changes one flag; nothing needs reloading.
+      const read = e.type === "chat" && e.payload?.read === true;
+      if (read)
+        setState((s) => ({
+          ...s,
+          conversations: s.conversations.map((c) =>
+            c.id === e.conversationId ? { ...c, unread: false } : c,
+          ),
+        }));
       if (
+        !read &&
         [
           "projects",
           "chat",
@@ -790,7 +862,8 @@ function App() {
           "queue",
           "proposed-plan",
           "plan-review",
-        ].includes(e.type)
+        ].includes(e.type) &&
+        !read
       )
         reload(e.conversationId).catch(report);
       window.dispatchEvent(new CustomEvent("harness-activity", { detail: e }));
@@ -1032,7 +1105,7 @@ function App() {
       projectId: target && !target.scratch ? target.id : null,
       ...selection.current,
     });
-    await openChat(c.id, beside);
+    await openChat(c.id, beside, c);
     await refresh();
   }
   // The pane that asked keeps its key, so its composer survives the chat's creation.
@@ -1663,7 +1736,8 @@ function App() {
                 report={report}
               />
             ) : p.chatId && !chats[p.chatId] &&
-                restartedWorkspace.current?.deferred.includes(p.chatId) ? (
+                (loadingChats.has(p.chatId) ||
+                  restartedWorkspace.current?.deferred.includes(p.chatId)) ? (
               <section key={p.key} className="chat-pane" role="status">Loading chat…</section>
             ) : (
               <ChatPane

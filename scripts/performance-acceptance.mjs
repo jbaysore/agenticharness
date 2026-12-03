@@ -38,7 +38,26 @@ const archivedOutput = JSON.stringify({
   kind: "command-output",
   delta: "archived fixture output ".repeat(40),
 });
-for (const chat of chats) {
+for (const [index, chat] of chats.entries()) {
+  app.store.updateConversation(chat.id, { title: "Archive " + index });
+  for (let n = 0; n < 160; n++)
+    app.store.addMessage({
+      conversationId: chat.id,
+      role: n % 2 ? "assistant" : "user",
+      provider: "codex",
+      model: "fixture",
+      content:
+        n === 159
+          ? `Last message of archive ${index}`
+          : `Message ${n} with **markdown**, \`code\` and a list:
+
+- one
+- two
+
+\`\`\`js
+console.log(${n});
+\`\`\``,
+    });
   const createRun = () =>
     app.store.createRun({
       conversationId: chat.id,
@@ -85,7 +104,7 @@ for (let n = 0; n < 150_000; n++)
     app.store.now(),
   );
 app.store.db.exec("COMMIT");
-const samples = { snapshot: [], status: [], directory: [] };
+const samples = { snapshot: [], status: [], reliability: [], directory: [] };
 const measure = async (kind, path) => {
   const start = performance.now();
   const response = await fetch(app.runtime.origin + path);
@@ -114,10 +133,43 @@ try {
         "/api/directories?" + new URLSearchParams({ path: projectPath }),
       ),
     ]);
+  // Opening a chat also reads its reliability summary.
+  for (let round = 0; round < 15; round++)
+    for (const chat of chats)
+      await measure(
+        "reliability",
+        `/api/chats/${chat.id}/reliability?provider=codex&model=fixture`,
+      );
   results.http = Object.fromEntries(
     Object.entries(samples).map(([key, values]) => [key, stats(values)]),
   );
   browser = await chromium.launch({ channel: "msedge", headless: true });
+  {
+    // Switching chats from the sidebar, first to an unopened chat and then
+    // back to one opened a moment ago.
+    const page = await browser.newPage({
+      viewport: { width: 1512, height: 982 },
+    });
+    await page.goto(`${app.runtime.origin}/?chat=${chats[0].id}`);
+    await expect(page.getByText("Last message of archive 0")).toBeVisible();
+    const switchTo = async (index) => {
+      const start = performance.now();
+      await page
+        .getByRole("button", { name: "Archive " + index, exact: true })
+        .first()
+        .click();
+      await expect(
+        page.getByText("Last message of archive " + index),
+      ).toBeVisible();
+      return Math.round(performance.now() - start);
+    };
+    results.switching = {
+      firstOpenMs: await switchTo(1),
+      reopenMs: await switchTo(0),
+      againMs: await switchTo(1),
+    };
+    await page.close();
+  }
   results.browser = [];
   for (const latency of [0, 150]) {
     const page = await browser.newPage({
@@ -240,6 +292,14 @@ try {
   );
   assert.ok(results.http.snapshot.p95Ms < 200, "snapshot p95 exceeds 200 ms");
   assert.ok(results.http.status.p95Ms < 100, "status p95 exceeds 100 ms");
+  assert.ok(
+    results.http.reliability.p95Ms < 100,
+    "reliability p95 exceeds 100 ms",
+  );
+  assert.ok(
+    Object.values(results.switching).every((ms) => ms < 1000),
+    "switching chats takes a second or more",
+  );
   assert.ok(results.http.directory.p95Ms < 100, "directory p95 exceeds 100 ms");
 } finally {
   await browser?.close();

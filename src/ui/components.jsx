@@ -89,21 +89,36 @@ export function Mark() {
     </span>
   );
 }
-export function Markdown({ text }) {
-  const html = useMemo(
-    () =>
-      DOMPurify.sanitize(
-        rewriteHarnessLinks(marked.parse(text ?? "", { breaks: true })),
+function renderMarkdown(text) {
+  return (
+    DOMPurify.sanitize(rewriteHarnessLinks(marked.parse(text, { breaks: true })))
+      // Code blocks get a header naming the language, with a copy button.
+      .replace(
+        /<pre><code(?: class="language-([\w+#.-]+)")?>/g,
+        (open, lang) =>
+          `<div class="code-block"><div class="code-head"><span>${lang ?? "code"}</span><button type="button" data-copy>Copy</button></div>${open}`,
       )
-        // Code blocks get a header naming the language, with a copy button.
-        .replace(
-          /<pre><code(?: class="language-([\w+#.-]+)")?>/g,
-          (open, lang) =>
-            `<div class="code-block"><div class="code-head"><span>${lang ?? "code"}</span><button type="button" data-copy>Copy</button></div>${open}`,
-        )
-        .replaceAll("</code></pre>", "</code></pre></div>"),
-    [text],
+      .replaceAll("</code></pre>", "</code></pre></div>")
   );
+}
+// Reopening or switching back to a chat reuses its rendered messages instead
+// of parsing and sanitising every one again.
+const rendered = new Map();
+function cachedMarkdown(text) {
+  const hit = rendered.get(text);
+  if (hit !== undefined) {
+    rendered.delete(text);
+    rendered.set(text, hit);
+    return hit;
+  }
+  const html = renderMarkdown(text);
+  if (text.length > 100_000) return html;
+  rendered.set(text, html);
+  if (rendered.size > 1500) rendered.delete(rendered.keys().next().value);
+  return html;
+}
+export function Markdown({ text }) {
+  const html = useMemo(() => cachedMarkdown(text ?? ""), [text]);
   const copy = (e) => {
     const button = e.target.closest?.("[data-copy]");
     if (!button) return;

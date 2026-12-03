@@ -754,8 +754,10 @@ export async function createHarness({
           const id = match[1];
           if (!store.conversation(id))
             return json(res, 404, { error: "Conversation not found" });
-          if (method === "GET")
+          if (method === "GET") {
+            store.prioritizeEventIndexing(id);
             return json(res, 200, store.conversationSnapshot(id));
+          }
           if (method === "DELETE") {
             if (controller.active.has(id))
               throw new Error("Stop the turn before discarding this chat");
@@ -1308,6 +1310,7 @@ export async function createHarness({
   }
   ready = true;
   if (startProviders) controller.refreshProviders().catch(() => {});
+  store.startEventIndexing({ log: (line) => console.log(line) });
   return {
     server,
     store,

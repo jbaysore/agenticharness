@@ -83,9 +83,10 @@ export class Reliability {
     if (
       refresh &&
       commandEvidence(data.events).some((c) => c.workspaceAfter?.hash)
-    )
+    ) {
       await this.refresh(id);
-    data = this.store.reliabilityData(id);
+      data = this.store.reliabilityData(id);
+    }
     return {
       ...reliabilityProjection({
         ...data,
