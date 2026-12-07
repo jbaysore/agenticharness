@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { mkdtemp, mkdir, writeFile, utimes, rm } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { Store } from "../src/core/store.mjs";
@@ -14,6 +15,7 @@ import {
 } from "../src/core/questions.mjs";
 import { proposalText, taggedProposal, visibleReply } from "../src/core/plans.mjs";
 import { readClaudePlan } from "../src/providers/claude.mjs";
+import { runCodex } from "../src/providers/codex.mjs";
 import { createHarness } from "../src/server.mjs";
 
 const questions = [
@@ -51,13 +53,14 @@ function fixture(t, provider = "codex", mode = "plan", permissions = "manual") {
     store.close();
   });
   let action = 0;
-  const start = (runner) => {
+  const start = (runner, options = {}) => {
     controller.runners[provider] = runner;
     const run = controller.send(chat.id, {
       text: "Review the proposal",
       provider,
       model: "fixture",
       actionId: "interface-fixture-" + ++action,
+      ...options,
     });
     return { run, task: controller.active.get(chat.id).task };
   };
@@ -287,6 +290,8 @@ test("the chat bubble keeps notes and hides the plan body", () => {
 test("proposal extraction keeps the last complete proposal and ignores partial tags", () => {
   assert.equal(taggedProposal("Checking the code."), null);
   assert.equal(taggedProposal("<proposed_plan>Partial"), null);
+  assert.equal(proposalText("Updated checks.\n<proposed_plan>Partial"), null);
+  assert.equal(proposalText("Use a `<proposed_plan>` block."), "Use a `<proposed_plan>` block.");
   assert.equal(
     taggedProposal(
       "<proposed_plan>Old</proposed_plan>\n<proposed_plan>New</proposed_plan>",
@@ -360,11 +365,20 @@ for (const provider of ["codex", "claude", "cursor"])
   test(`${provider}: declining a plan delivers and saves the user's feedback without leaving Plan`, async (t) => {
     const { store, controller, chat, start } = fixture(t, provider);
     let received;
-    const { task } = start(async (ctx) => {
+    const { run, task } = start(async (ctx) => {
+      const original = "<proposed_plan>Add caching</proposed_plan>";
+      ctx.emit("text", { nativeId: "original", text: original });
       received = await ctx.approve({
         kind: "plan",
         title: "Build?",
         plan: "Add caching",
+      });
+      ctx.emit("text", { nativeId: "original", text: original + "\nI'll revise it." });
+      const stale = await ctx.approve({ kind: "plan", title: "Use the old plan?" });
+      assert.equal(stale.allow, false);
+      ctx.emit("text", {
+        nativeId: "revision",
+        text: "Added invalidation.\n<proposed_plan>Implement caching with invalidation and test expiry.</proposed_plan>",
       });
       return { status: "completed" };
     });
@@ -383,7 +397,144 @@ for (const provider of ["codex", "claude", "cursor"])
     });
     assert.deepEqual(store.approval(approval.id).response, received);
     assert.equal(store.conversation(chat.id).mode, "plan");
+    assert.deepEqual(store.openPlan(chat.id), {
+      runId: run.id,
+      plan: "Implement caching with invalidation and test expiry.",
+      mode: "plan",
+    });
   });
+
+for (const provider of ["codex", "claude", "cursor"])
+  test(`${provider}: feedback on a finished plan recovers from a notes-only reply`, async (t) => {
+    const { store, controller, chat, start } = fixture(t, provider, "default");
+    const first = start(async (ctx) => {
+      ctx.emit("text", {
+        nativeId: "first",
+        text: "<proposed_plan>Add a cache.</proposed_plan>",
+      });
+      return { status: "completed" };
+    });
+    await first.task;
+    const attempts = [];
+    const feedback = "/default is literal here. Test expiry.";
+    const input = { actionId: "finished-feedback-fixture", text: feedback, planRevisionOf: first.run.id };
+    const { run, task } = start(async (ctx) => {
+      attempts.push(ctx.text);
+      assert.equal(ctx.mode, "plan");
+      assert.equal(ctx.isPlanRevision(), true);
+      ctx.emit("text", {
+        nativeId: "final",
+        text: attempts.length === 1
+          ? "I added coverage for expiration."
+          : "<proposed_plan>Add a cache and test expiration.</proposed_plan>",
+      });
+      return { status: "completed" };
+    }, input);
+    await task;
+    assert.equal(attempts.length, 2);
+    for (const attempt of attempts) {
+      assert.ok(attempt.includes("Add a cache."));
+      assert.ok(attempt.includes(feedback));
+    }
+    assert.match(attempts[1], /previous attempt ended/);
+    assert.deepEqual(store.openPlan(chat.id), {
+      runId: run.id, plan: "Add a cache and test expiration.", mode: "plan",
+    });
+    assert.equal(store.runRequest(run.id), feedback);
+    assert.equal(controller.send(chat.id, { ...input, provider, model: "fixture" }).id, run.id);
+    assert.throws(() => controller.send(chat.id, {
+      ...input, provider, model: "fixture", actionId: "stale-feedback-fixture",
+    }), /no longer open/);
+  });
+
+for (const outcome of ["empty", "declined question", "answered question", "cancelled"])
+  test(`native feedback withdraws the old proposal after a revision ends ${outcome}`, async (t) => {
+    const { store, controller, chat, start } = fixture(t, "claude");
+    let attempts = 0;
+    const { run, task } = start(async (ctx) => {
+      if (++attempts === 1) {
+        await ctx.approve({ kind: "plan", plan: "Stale cache plan", title: "Build?" });
+        if (outcome.endsWith("question")) {
+          const answer = await ctx.approve({ kind: "question", title: "Clarify", questions });
+          if (answer.allow)
+            ctx.emit("proposed-plan", { text: "Revised cache plan after clarification" });
+        }
+        if (outcome === "cancelled") controller.cancel(chat.id);
+      }
+      return { status: "completed" };
+    });
+    await waitFor(() => store.pendingApprovals(chat.id).length);
+    controller.answer(store.pendingApprovals(chat.id)[0].id, {
+      allow: false,
+      reason: "Revise cache invalidation.",
+    });
+    if (outcome.endsWith("question")) {
+      await waitFor(() => store.pendingApprovals(chat.id)[0]?.request.kind === "question");
+      assert.equal(attempts, 1);
+      assert.equal(store.openPlan(chat.id), null);
+      controller.answer(store.pendingApprovals(chat.id)[0].id, {
+        allow: outcome === "answered question",
+        answers: { checks: ["Unit"] },
+      });
+    }
+    await task;
+    assert.equal(attempts, outcome === "empty" ? 2 : 1);
+    if (outcome === "answered question") {
+      assert.equal(store.openPlan(chat.id).plan, "Revised cache plan after clarification");
+    } else {
+      assert.equal(store.openPlan(chat.id), null);
+      assert.equal(store.proposedPlans(chat.id)[run.id], "Stale cache plan");
+    }
+    if (outcome === "empty") {
+      assert.equal(store.run(run.id).status, "failed");
+      assert.match(store.run(run.id).error, /without submitting a complete revised plan/);
+    }
+  });
+
+test("Codex's native plan survives the revision's plain final message", async () => {
+  const rpc = new EventEmitter();
+  rpc.close = () => { rpc.closed = true; };
+  rpc.call = async (method) => {
+    if (method === "account/read") return { account: { type: "chatgpt" } };
+    if (method === "account/rateLimits/read") return {
+      ordinaryUsageAllowed: true,
+      rateLimits: { primary: { usedPercent: 1 }, credits: { hasCredits: false, unlimited: false } },
+    };
+    if (method === "config/read") return { config: { model_provider: "openai" } };
+    if (method === "thread/start") return { thread: { id: "planner" } };
+    if (method === "turn/start") {
+      setImmediate(() => {
+        for (const item of [
+          { id: "plan", type: "plan", text: "# Complete revision\n\nTest cache expiry." },
+          { id: "note", type: "agentMessage", phase: "final_answer", text: "Added expiry checks." },
+        ]) {
+          rpc.emit("notification", { method: "item/completed", params: { item } });
+        }
+        rpc.emit("notification", {
+          method: "turn/completed",
+          params: { turn: { id: "turn", status: "completed" } },
+        });
+      });
+      return { turn: { id: "turn" } };
+    }
+    assert.fail("Unexpected Codex call " + method);
+  };
+  const proposals = [];
+  const result = await runCodex({
+    project: { path: process.cwd() },
+    mode: "plan",
+    text: "Revise the cache proposal",
+    model: "fixture",
+    isPlanRevision: () => true,
+    signal: new AbortController().signal,
+    emit: (type, payload) => {
+      if (type === "proposed-plan") proposals.push(payload.text);
+    },
+    saveSession() {},
+  }, { open: async () => rpc });
+  assert.equal(result.status, "completed");
+  assert.deepEqual(proposals, ["# Complete revision\n\nTest cache expiry."]);
+});
 
 test("a proposal streamed in chunks is captured only when its closing tag arrives", async (t) => {
   const { store, chat, start } = fixture(t, "cursor");
@@ -522,6 +673,7 @@ test("a newer plan closes the older one still waiting in the same run", async (t
     reason: "Superseded by a newer plan.",
   });
   assert.equal(answers[1], "waiting");
+  assert.equal(store.openPlan(chat.id).plan, "Second");
 });
 
 test("only a finished, unapproved plan stays open", async (t) => {

@@ -321,7 +321,7 @@ test("Claude exposes Harness multiple selection through its real MCP server", as
   await run;
 });
 
-test("Claude's ExitPlanMode without plan text reads this session's proposal", async (t) => {
+test("Claude's ExitPlanMode reads a fresh file-backed proposal after feedback", async (t) => {
   await mkdir(".local", { recursive: true });
   const dataDir = await mkdtemp(resolve(".local/sdk-plan-"));
   t.after(() => rm(dataDir, { recursive: true, force: true }));
@@ -335,7 +335,9 @@ test("Claude's ExitPlanMode without plan text reads this session's proposal", as
       chat: { id: "plan-fixture" },
       approve: async (request) => {
         requests.push(request);
-        return { allow: true };
+        return request.plan?.includes("Revised")
+          ? { allow: true }
+          : { allow: false, reason: "Include cache invalidation." };
       },
       planApproved: () => approved++,
     },
@@ -344,10 +346,15 @@ test("Claude's ExitPlanMode without plan text reads this session's proposal", as
         options.settings.plansDirectory,
         join(dataDir, "plans", "claude", "plan-fixture"),
       );
+      const path = join(options.settings.plansDirectory, "proposal.md");
       await writeFile(
-        join(options.settings.plansDirectory, "proposal.md"),
+        path,
         "# The complete proposal\n\nBuild and verify it.",
       );
+      assert.equal((await options.canUseTool("ExitPlanMode", {})).behavior, "deny");
+      assert.equal((await options.canUseTool("ExitPlanMode", {})).behavior, "deny");
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      await writeFile(path, "# Revised proposal\n\nInclude cache invalidation.");
       const decision = await options.canUseTool("ExitPlanMode", {});
       assert.equal(decision.behavior, "allow");
     },
@@ -355,6 +362,8 @@ test("Claude's ExitPlanMode without plan text reads this session's proposal", as
   await run;
   assert.equal(approved, 1);
   assert.match(requests[0].plan, /The complete proposal/);
+  assert.equal(requests[1].plan, null);
+  assert.match(requests[2].plan, /Revised proposal/);
 });
 
 test("a Claude goal leaves plan mode without leaving Goal", async () => {

@@ -46,7 +46,7 @@ import { StepSummary } from "./steps.jsx";
 import { IssueButton } from "./reliability.jsx";
 import { interleave } from "../core/steps.mjs";
 import { blockingGoals, ownerPauses, resumeOffers } from "../core/goals.mjs";
-import { planRevisionRequest, visibleReply } from "../core/plans.mjs";
+import { visibleReply } from "../core/plans.mjs";
 import { OwnerPauseCard } from "./owner-pause.jsx";
 import { GoalProgress } from "./goal-progress.jsx";
 import { WatchCards, useWatchPolling } from "./watch-cards.jsx";
@@ -319,7 +319,6 @@ export function ChatPane({
     [checkingConnections, setCheckingConnections] = useState(false),
     [resumeBusy, setResumeBusy] = useState(false),
     [stopping, setStopping] = useState(""),
-    [keptPlans, setKeptPlans] = useState(() => new Set()),
     [caret, setCaret] = useState(0);
   const messages = useChatScroll(chat),
     input = useRef(null),
@@ -398,13 +397,14 @@ export function ChatPane({
         if (ignore || sending.current) return;
         if (run || input) {
           savePending(chat.id, null);
-          if (!pending.continueAfterUsage && !pending.resumeGoal) {
+          if (!pending.continueAfterUsage && !pending.resumeGoal && !pending.planRevisionOf) {
             setDraft("");
             setAttachments([]);
           }
           return reload(chat.id);
         }
         if (pending.rejectedByRestart) return;
+        if (pending.planRevisionOf) return;
         if (pending.continueAfterUsage || pending.resumeGoal) {
           report(new Error("The continuation was not received. Choose the same action to retry safely."));
           return;
@@ -449,9 +449,6 @@ export function ChatPane({
     setModel(nextModel?.id ?? "");
     setEffort(nextModel?.defaultEffort ?? "");
   }, [provider, providers]);
-  useEffect(() => {
-    setKeptPlans(new Set());
-  }, [chat?.id]);
   useEffect(() => {
     if (!connected?.models?.length) return;
     const available = connected.models.some(
@@ -671,7 +668,8 @@ export function ChatPane({
       input.current?.focus();
     }
   }
-  async function send(override, turnMode = mode, { planFeedback = false } = {}) {
+  async function send(override, turnMode = mode, { planRevisionOf = null } = {}) {
+    const planFeedback = planRevisionOf !== null;
     const text = typeof override === "string" ? override : draft;
     const prepared = planFeedback ? { text } : prepareMessage(text);
     const files = planFeedback ? [] : attachments;
@@ -723,7 +721,7 @@ export function ChatPane({
         prior.text === text &&
         JSON.stringify(prior.attachments ?? []) ===
           JSON.stringify(files.map((f) => f.id)) &&
-        Boolean(prior.parsed) === planFeedback &&
+        (prior.planRevisionOf ?? null) === planRevisionOf &&
         prior.provider === provider &&
         prior.model === model &&
         prior.permissions === permissions &&
@@ -740,7 +738,7 @@ export function ChatPane({
               effort: effort || null,
               permissions,
               mode: turnMode,
-              ...(planFeedback && { parsed: true }),
+              ...(planFeedback && { planRevisionOf }),
             };
       delete body.rejectedByRestart;
       savePending(c.id, body);
@@ -984,12 +982,12 @@ export function ChatPane({
   // The plan the latest finished run left open. Runs saved before run modes
   // were recorded still need the composer in Plan mode, as they did before.
   const openPlan = chat?.openPlan;
+  const pendingFeedback = openPlan && readPending(chat.id);
   const planReady =
     chat &&
     !chat.activeRun &&
     openPlan &&
     (openPlan.mode != null || mode === "plan") &&
-    !keptPlans.has(openPlan.runId) &&
     !chat.approvals?.some((a) => a.request?.kind === "plan")
       ? {
           ...openPlan,
@@ -1313,6 +1311,9 @@ export function ChatPane({
         {planReady && (
           <Approval
             key={planReady.runId}
+            initialFeedback={pendingFeedback?.planRevisionOf === planReady.runId
+              ? pendingFeedback.text
+              : undefined}
             approval={{
               provider: planReady.provider ?? chat.provider ?? provider,
               request: {
@@ -1328,15 +1329,14 @@ export function ChatPane({
             onAnswer={async (answer) => {
               if (!answer.allow) {
                 const sent = await send(
-                  planRevisionRequest(answer.reason),
+                  answer.reason,
                   "plan",
-                  { planFeedback: true },
+                  { planRevisionOf: planReady.runId },
                 );
                 if (!sent)
                   throw new Error(
                     "Wait for the current action to finish and select an available model before sending feedback.",
                   );
-                setKeptPlans((ids) => new Set(ids).add(planReady.runId));
                 return;
               }
               await changeMode("default");
@@ -1360,12 +1360,7 @@ export function ChatPane({
                     })
                 : undefined
             }
-            onAnswer={async (answer) => {
-              const saved = await api("/api/approvals/" + a.id, answer);
-              if (a.request?.kind === "plan" && !answer.allow)
-                setKeptPlans((ids) => new Set(ids).add(a.run_id));
-              return saved;
-            }}
+            onAnswer={(answer) => api("/api/approvals/" + a.id, answer)}
           />
         ))}
       </div>

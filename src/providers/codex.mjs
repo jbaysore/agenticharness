@@ -636,7 +636,8 @@ export async function runCodex(ctx, { open = openCodex, setupTimeoutMs = 180_000
     ) {
       if (
         ctx.mode === "plan" &&
-        (p.item.type === "plan" || p.item.phase === "final_answer")
+        (p.item.type === "plan" ||
+          (p.item.phase === "final_answer" && !ctx.isPlanRevision?.()))
       ) {
         const text = proposalText(p.item.text);
         if (text) ctx.emit("proposed-plan", { text });

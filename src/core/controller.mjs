@@ -78,7 +78,7 @@ import {
   COMPUTER_CONTROL_INSTRUCTIONS,
   COMPUTER_CONTROL_STOP,
 } from "./computer-control.mjs";
-import { proposalText, taggedProposal, PLAN_INSTRUCTIONS } from "./plans.mjs";
+import { planRevisionRequest, proposalText, taggedProposal, PLAN_INSTRUCTIONS } from "./plans.mjs";
 import {
   attachmentContext,
   attachmentInfo,
@@ -422,6 +422,7 @@ export class Controller extends EventEmitter {
       permissions,
       mode,
       parsed = false,
+      planRevisionOf = null,
       replaceGoal = false,
       resumeGoal = false,
       continueAfterUsage = false,
@@ -441,6 +442,19 @@ export class Controller extends EventEmitter {
       return { duplicate: { ...receipt, duplicate: true,
         ...(receipt.status === "queued" && { queued: true }),
         ...(receipt.status === "steered" && { steered: true }) } };
+    }
+    let planRevision;
+    if (planRevisionOf !== null) {
+      if (this.active.has(chatId) || this.store.queuedInputs(chatId).length)
+        throw new Error("Wait for this chat to finish its current work before revising the plan.");
+      const previous = this.store.openPlan(chatId);
+      if (!previous || previous.runId !== planRevisionOf)
+        throw new Error("This plan is no longer open. Send feedback from the current plan card.");
+      if (typeof text !== "string" || !text.trim())
+        throw new Error("Enter feedback for the plan.");
+      planRevision = { plan: previous.plan, feedback: text.trim() };
+      mode = "plan";
+      parsed = true;
     }
     if (this.pauseChecks.has(chatId)) throw new Error("Wait for the provider to confirm the Goal pause before sending more work");
     if (resumeGoalFrom && (resumeGoal || continueAfterUsage || resumeAfterUsageReset))
@@ -606,6 +620,7 @@ export class Controller extends EventEmitter {
       resumeGoalFrom: resumeGoalFrom || null,
       continuedGoalObjective,
       continuedGoalPrompt,
+      planRevision,
     };
   }
   // A provider, model and effort a turn can use now.
@@ -659,6 +674,7 @@ export class Controller extends EventEmitter {
       continuedGoalPrompt: prepared.continuedGoalPrompt,
       watchOrigin: prepared.watchOrigin,
       moveOrigin: prepared.moveOrigin,
+      planRevision: prepared.planRevision,
     });
     const entry = this.active.get(chatId);
     entry.flushSteer = () => this.flushSteers(chatId);
@@ -1323,8 +1339,11 @@ export class Controller extends EventEmitter {
     let latestProposal = null;
     let contextSessionId = null;
     const saveProposal = (text) => {
-      if (!text || text === latestProposal) return;
+      const revision = activeEntry?.planRevision;
+      if (!text || abort.signal.aborted ||
+          (text === latestProposal && (!revision || revision.proposal === text))) return;
       latestProposal = text;
+      if (revision) revision.proposal = text;
       this.event(chat.id, run.id, "proposed-plan", { text });
     };
     // A usage flag from an earlier turn drops once this turn is actually
@@ -1424,12 +1443,16 @@ export class Controller extends EventEmitter {
         else this.store.appendMessage(id, payload.delta ?? "");
         // Agents can end any turn with a tagged plan. Goal carries its own out.
         if (chat.mode !== "goal") {
+          const previous = proposalBuffers.get(id) ?? "";
           const content =
-            payload.text ??
-            (proposalBuffers.get(id) ?? "") + (payload.delta ?? "");
+            payload.text ?? previous + (payload.delta ?? "");
           proposalBuffers.set(id, content);
-          if (content.includes("</proposed_plan>"))
-            saveProposal(taggedProposal(content));
+          if (content.includes("</proposed_plan>")) {
+            const proposal = taggedProposal(content);
+            // A full-message update can repeat a proposal sent before feedback.
+            if (!activeEntry?.planRevision || proposal !== taggedProposal(previous))
+              saveProposal(proposal);
+          }
         }
         this.event(chat.id, run.id, "text", {
           ...payload,
@@ -1509,10 +1532,13 @@ export class Controller extends EventEmitter {
     };
     const approve = async (request) => {
       if (abort.signal.aborted) return Promise.resolve({ allow: false });
+      const revision = chat.mode === "plan" ? activeEntry?.planRevision : null;
       if (request.kind === "plan") {
         const text =
           proposalText(request.plan) ??
-          this.store.proposedPlans(chat.id)[run.id];
+          (revision ? revision.proposal : this.store.proposedPlans(chat.id)[run.id]);
+        if (revision && !text)
+          return { allow: false, reason: "Submit the complete revised plan before requesting approval." };
         request = { ...request, plan: text };
         saveProposal(text);
       }
@@ -1529,8 +1555,12 @@ export class Controller extends EventEmitter {
       if (
         permissions !== "override" ||
         ["question", "plan", "mode-change"].includes(request.kind)
-      )
-        return this.waitApproval(run, request, abort.signal);
+      ) {
+        const answer = await this.waitApproval(run, request, abort.signal);
+        if (revision && request.kind === "question" && !answer.allow && !abort.signal.aborted)
+          revision.questionDeclined = true;
+        return answer;
+      }
       emit("work", {
         kind: "auto-approved",
         item: {
@@ -1550,7 +1580,11 @@ export class Controller extends EventEmitter {
       attached.map((f) => f.id),
       this.dataDir,
     );
-    const requestText = text + attachmentContext(files);
+    const revision = chat.mode === "plan" ? activeEntry?.planRevision : null;
+    const request = revision
+      ? planRevisionRequest(revision.feedback, { plan: revision.plan, retry: revision.retried })
+      : text;
+    const requestText = request + attachmentContext(files);
     const memoryProject = projectFolder(this.store.project(chat.project_id));
     const contextDone = timing("context-preparation");
     const memoryTask = Promise.resolve().then(() => this.memoryWeb
@@ -2020,7 +2054,7 @@ export class Controller extends EventEmitter {
     };
     this.bridgeCommands.set(token, command);
     this.bridgeWatchedCommands.set(token, watchedCommand);
-    const skills = invokedSkills(listSkills(this.store), text);
+    const skills = revision ? [] : invokedSkills(listSkills(this.store), text);
     if (skills.length)
       this.event(chat.id, run.id, "work", {
         kind: "skills",
@@ -2108,6 +2142,7 @@ export class Controller extends EventEmitter {
       effort,
       permissions,
       mode: chat.mode,
+      isPlanRevision: () => Boolean(activeEntry?.planRevision),
       computerControl: Boolean(computerControl),
       continuing,
       startGoal,
@@ -2481,11 +2516,29 @@ export class Controller extends EventEmitter {
     }
     if (active?.ownerPause?.watchIds?.length && !ownerParked)
       this.watchers.invalidate(chat.id, "The turn did not confirm the Goal pause. This watcher will only notify.");
-    // A Plan turn that ended without a tagged or native proposal still gets a
-    // card for its final answer, unless that answer is a clarifying question.
+    const pendingRevision = active?.planRevision;
+    if (
+      status === "completed" && effectiveMode === "plan" &&
+      this.store.conversation(chat.id).mode === "plan" &&
+      pendingRevision && !pendingRevision.proposal && !pendingRevision.questionDeclined &&
+      !abort.signal.aborted && !active.cancelled && !ctx.shouldYieldForInput() &&
+      !active.pendingMove && !usageStopReason && billingStop === null
+    ) {
+      if (!pendingRevision.retried && run.provider !== "openrouter") {
+        pendingRevision.retried = true;
+        active.deliverSteer = null;
+        active.closeProvider = null;
+        active.abort = new AbortController();
+        return this.execute(run, text, effort, active.abort);
+      }
+      status = "failed";
+      error = "The agent ended without submitting a complete revised plan for approval.";
+    }
+    // Ordinary Plan turns can still present an untagged final answer.
     if (
       status === "completed" &&
       chat.mode === "plan" &&
+      !pendingRevision &&
       !this.store.proposedPlans(chat.id)[run.id]
     ) {
       const reply = this.store
@@ -2933,13 +2986,19 @@ export class Controller extends EventEmitter {
       result.reason = reason;
     }
     if (this.store.resolveApproval(id, result)) {
+      const active = this.active.get(approval.conversation_id);
+      const revising = approval.request.kind === "plan" && result.reason &&
+        active?.run.id === approval.run_id &&
+        this.store.conversation(approval.conversation_id).mode === "plan";
+      if (revising)
+        active.planRevision = { plan: approval.request.plan, feedback: result.reason };
       this.approvalWaiters.delete(id);
       waiter.resolve(result);
       this.event(
         approval.conversation_id,
         approval.run_id,
         "approval-resolved",
-        { id, response: result },
+        { id, response: result, ...(revising && { planRevision: true }) },
       );
     }
     return this.store.approval(id);

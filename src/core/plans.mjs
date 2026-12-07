@@ -6,9 +6,9 @@ export function taggedProposal(text = "") {
 }
 
 export function proposalText(text) {
-  return typeof text === "string"
-    ? (taggedProposal(text) ?? (text.trim() || null))
-    : null;
+  if (typeof text !== "string") return null;
+  return taggedProposal(text) ??
+    (/^[ \t]*<proposed_plan>/m.test(text) ? null : text.trim() || null);
 }
 
 // The approval card shows the plan. The chat bubble keeps only what is not
@@ -32,6 +32,12 @@ export const PLAN_INSTRUCTIONS =
 
 // Feedback on a plan asks for a complete new proposal, so the revision gets
 // its own card and review. The change note stays outside the tags.
-export function planRevisionRequest(feedback) {
-  return `Revise the plan based on this feedback:\n\n${feedback}\n\nHonor any rejected approach. If the feedback leaves a material choice unresolved, offer viable options and ask a focused question before presenting the revised plan. For a complete revision, first say briefly what you changed and why. That note stays outside the tags. Then put the complete revised plan only inside <proposed_plan> tags, and do not repeat the plan in the message.`;
+export function planRevisionRequest(feedback, { plan, retry = false } = {}) {
+  return [
+    retry && "The previous attempt ended without submitting a complete revised plan. Continue in Plan mode and submit the full proposal now.",
+    plan && `Revise this previous proposal:\n\n${plan}`,
+    `Revise the plan based on this feedback:\n\n${feedback}`,
+    "Honor any rejected approach. If the feedback leaves a material choice unresolved, use the question tool to ask the user before proposing the revision.",
+    "Before ending the turn, submit the complete revised plan using the native plan approval or a closed <proposed_plan> block. You may say briefly what you changed and why outside the proposal. A summary alone does not submit the revision. Wait for confirmation before building.",
+  ].filter(Boolean).join("\n\n");
 }

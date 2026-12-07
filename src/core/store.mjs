@@ -1449,7 +1449,21 @@ export class Store {
         "SELECT 1 FROM approvals WHERE run_id=? AND json_extract(request,'$.kind')='plan' AND json_extract(response,'$.allow')=1 LIMIT 1",
       )
       .get(run.id);
-    return approved ? null : { runId: run.id, plan, mode: run.mode };
+    if (approved) return null;
+    const superseded = this.db
+      .prepare(
+        `SELECT 1
+         FROM events e JOIN approvals a ON a.id=json_extract(e.payload,'$.id')
+         WHERE e.run_id=? AND e.type='approval-resolved'
+           AND json_extract(a.request,'$.kind')='plan'
+           AND json_extract(a.response,'$.allow')=0
+           AND (json_extract(e.payload,'$.planRevision')=1
+             OR json_extract(a.response,'$.reason') NOT IN ('', 'Superseded by a newer plan.'))
+           AND e.id > (SELECT MAX(id) FROM events WHERE run_id=e.run_id AND type='proposed-plan')
+         LIMIT 1`,
+      )
+      .get(run.id);
+    return superseded ? null : { runId: run.id, plan, mode: run.mode };
   }
   conversationStatus(id) {
     const activeRun = this.activeRun(id);

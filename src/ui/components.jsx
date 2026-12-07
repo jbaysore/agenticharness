@@ -286,12 +286,12 @@ function PlanReview({ review, disabled, onSend }) {
   );
 }
 
-export function Approval({ approval, onAnswer, review, onReview }) {
+export function Approval({ approval, onAnswer, review, onReview, initialFeedback = "" }) {
   const [responses, setResponses] = useState({}),
     [page, setPage] = useState(0),
-    [revisingPlan, setRevisingPlan] = useState(false),
+    [revisingPlan, setRevisingPlan] = useState(Boolean(initialFeedback)),
     [declining, setDeclining] = useState(false),
-    [feedback, setFeedback] = useState(""),
+    [feedback, setFeedback] = useState(initialFeedback),
     [submitting, setSubmitting] = useState(false),
     [copied, setCopied] = useState(false),
     r = approval.request,

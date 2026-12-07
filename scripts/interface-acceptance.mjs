@@ -39,7 +39,14 @@ for (const provider of app.controller.providers) {
       });
       return { status: "completed" };
     }
-    if (scenario === "fallback") {
+    if (scenario === "fallback" && ctx.isPlanRevision()) {
+      ctx.emit("text", {
+        nativeId: "revision",
+        text: ctx.text.startsWith("The previous attempt ended")
+          ? "Added the requested coverage.\n<proposed_plan># Complete revised proposal\n\nImplement the requested changes and verify the new coverage.</proposed_plan>"
+          : "I adjusted the verification steps.",
+      });
+    } else if (scenario === "fallback") {
       ctx.emit("text", { nativeId: "progress", text: "Inspecting the code." });
       ctx.emit("work", {
         kind: "plan",
@@ -58,7 +65,7 @@ for (const provider of app.controller.providers) {
       const request = {
         kind: "plan",
         title: "Review the complete proposal",
-        ...(scenario === "native"
+        ...(scenario !== "missing"
           ? {
               plan: `# ${provider.id} native proposal\n\nBuild and verify the complete feature.`,
             }
@@ -66,12 +73,17 @@ for (const provider of app.controller.providers) {
       };
       let answer = await ctx.approve(request);
       planAnswers.push(answer);
-      if (!answer.allow && answer.reason && scenario === "native") {
-        answer = await ctx.approve({
-          ...request,
-          plan: request.plan + "\n\nInclude the requested revisions.",
-        });
-        planAnswers.push(answer);
+      if (!answer.allow && answer.reason && request.plan) {
+        const plan = request.plan + "\n\nInclude the requested revisions.";
+        if (scenario === "native") {
+          answer = await ctx.approve({ ...request, plan });
+          planAnswers.push(answer);
+        } else {
+          ctx.emit("text", {
+            nativeId: "revised",
+            text: `Updated the checks.\n<proposed_plan>${plan}</proposed_plan>`,
+          });
+        }
       }
       if (answer.allow) {
         ctx.planApproved();
@@ -89,7 +101,7 @@ try {
   });
   page.on("pageerror", (error) => errors.push(error.message));
   for (const provider of app.controller.providers) {
-    for (const kind of ["fallback", "native", "missing"]) {
+    for (const kind of ["fallback", "native", "native-finished", "missing"]) {
       scenario = kind;
       builds = 0;
       const chat = app.store.createConversation({
@@ -149,7 +161,7 @@ try {
       // A review belongs to the plan it read, so a revised native plan in
       // the same run can be reviewed again.
       const reviewButton = card.getByRole("button", { name: "Get independent review" });
-      if (kind === "native") {
+      if (kind !== "fallback") {
         const pending = app.store.pendingApprovals(chat.id)[0];
         app.controller.recordPlanReview(app.store.conversation(chat.id), { id: pending.run_id }, {
           plan: pending.request.plan,
@@ -213,16 +225,28 @@ try {
       expect(planAnswers.length).toBe(answerCount);
       await page.unroute(endpoint);
       await sendFeedback.click();
+      await expect(card.locator(".plan-body")).toContainText(
+        kind === "fallback" ? "Complete revised proposal" : "Include the requested revisions.",
+      );
+      await page.reload();
+      await expect(card.locator(".plan-body")).toContainText(
+        kind === "fallback" ? "Complete revised proposal" : "Include the requested revisions.",
+      );
       await expect(confirm).toBeVisible();
       await expect(confirm).toBeEnabled();
       await expect(card.getByRole("textbox", { name: "What should change?" }))
         .toHaveCount(0);
       if (kind === "fallback") {
-        expect(turns.length).toBe(turnCount + 1);
+        expect(turns.length).toBe(turnCount + 2);
         expect(turns.at(-1)).toEqual({
-          text: planRevisionRequest(feedbackText),
+          text: planRevisionRequest(feedbackText, {
+            plan: `# ${provider.id} complete proposal\n\nImplement the revised behavior.\n\n- Verify all interactions.\n- Deliver the changes.`,
+            retry: true,
+          }),
           mode: "plan",
         });
+        await expect(page.locator(".reply", { hasText: "I adjusted the verification steps." })).toBeVisible();
+        await expect(page.locator(".reply", { hasText: "Complete revised proposal" })).toHaveCount(0);
       } else {
         expect(turns.length).toBe(turnCount);
         expect(planAnswers.at(-1)).toEqual({
@@ -344,6 +368,16 @@ try {
   await expect(reviewedFeedback).toHaveValue(/Heading wrap/);
   await reviewedCard.getByRole("button", { name: "Back", exact: true }).click();
   await expect(reviewedCard.getByRole("button", { name: "Confirm and build" })).toBeVisible();
+  await reviewedCard.getByRole("button", { name: "Send review to agent" }).click();
+  const reviewTurnCount = turns.length;
+  await reviewedCard.getByRole("button", { name: "Send feedback" }).click();
+  await expect(reviewedCard.locator(".plan-body")).toContainText("Complete revised proposal");
+  expect(turns.length).toBe(reviewTurnCount + 2);
+  expect(turns.at(-1).text).toContain("Independent review (Sound)");
+  await page.reload();
+  await expect(reviewedCard.locator(".plan-body")).toContainText("Complete revised proposal");
+  await expect(reviewedCard.getByText("No significant concerns found")).toHaveCount(0);
+  await expect(reviewedCard.getByRole("button", { name: "Get independent review" })).toBeEnabled();
 
   scenario = "native";
   builds = 0;

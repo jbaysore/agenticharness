@@ -449,7 +449,7 @@ export async function runClaude(
     goalIdleTimeoutMs = 120000,
   } = {},
 ) {
-  const planSince = Date.now();
+  let planSince = Date.now();
   const planDirectory =
     ctx.dataDir && ctx.chat?.id
       ? join(ctx.dataDir, "plans", "claude", ctx.chat.id)
@@ -819,13 +819,16 @@ export async function runClaude(
             plan,
             details: args,
           });
-          if (!answer.allow)
+          if (!answer.allow) {
+            // A second ExitPlanMode must not reopen the file just declined.
+            if (answer.reason) planSince = Date.now() + 1;
             return {
               behavior: "deny",
               message: answer.reason
                 ? `The user wants to keep planning. Stay in plan mode. ${planRevisionRequest(answer.reason)}`
                 : "The user wants to keep planning. Stay in plan mode and ask what to change.",
             };
+          }
           // Carrying out a plan inside Goal must not switch the chat to Default.
           if (ctx.mode !== "goal") ctx.planApproved?.();
           return {
