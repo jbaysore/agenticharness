@@ -26,6 +26,11 @@ test("background instructions explain the supported watches and the unregistered
     /Only promise automatic follow-up after.*successfully armed with yield_to_watch/,
   );
   assert.match(WATCH_INSTRUCTIONS, /process id and operating-system start time still match/);
+  assert.match(
+    WATCH_INSTRUCTIONS,
+    /register watch_github_ci for the exact pushed commit SHA or the PR before ending the turn/,
+  );
+  assert.match(WATCH_INSTRUCTIONS, /Never end a turn by telling the owner to wait for CI/);
   assert.match(GOAL_INSTRUCTIONS, /active Goal is not a completion watcher/);
   assert.match(GOAL_INSTRUCTIONS, /Do not use pause_for_owner for.*to wait only on CI or a background process/);
   assert.match(GOAL_INSTRUCTIONS, /Never ask the owner for an action or a decision in plain text/);

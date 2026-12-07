@@ -21,7 +21,7 @@ import { git } from "./repository.mjs";
 export const landTool = {
   name: "land_changes",
   description:
-    "Deliver this chat's committed work: Harness rebases this worktree's branch onto the project's branch, runs the project's check command, fast-forwards the project's branch and pushes it. Commit first. Returns the landed commit, or the conflicts or failing check to fix before calling it again.",
+    "Deliver this chat's committed work: Harness rebases this worktree's branch onto the project's branch, runs the project's check command, fast-forwards the project's branch and pushes it. Commit first. Returns the landed commit, or the conflicts or failing check to fix before calling it again. After it pushes, register watch_github_ci for the landed commit when the repository has GitHub CI.",
   inputSchema: {
     type: "object",
     properties: {},
