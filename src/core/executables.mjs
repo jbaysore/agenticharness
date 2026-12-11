@@ -28,7 +28,8 @@ export function executable(name) {
       );
   }
   try {
-    if (!candidates.some((path) => existsSync(path)))
+    // The Codex app stopped refreshing its LOCALAPPDATA copy, so also consider PATH.
+    if (name === "codex" || !candidates.some((path) => existsSync(path)))
       candidates.push(
         ...execFileSync(
           process.platform === "win32" ? "where.exe" : "which",
@@ -45,13 +46,55 @@ export function executable(name) {
   } catch {
     /* Report unavailable without starting a login or inference. */
   }
-  return (
-    candidates.find(
-      (path) =>
-        existsSync(path) &&
-        (process.platform !== "win32" || path.endsWith(".exe")),
-    ) ?? null
+  const usable = candidates.filter(
+    (path) =>
+      existsSync(path) &&
+      (process.platform !== "win32" || path.endsWith(".exe")),
   );
+  if (name === "codex" && usable.length > 1) return newestCodex(usable);
+  return usable[0] ?? null;
+}
+
+const versions = new Map();
+function codexVersion(path) {
+  const { mtimeMs, size } = statSync(path),
+    key = `${path}|${mtimeMs}|${size}`;
+  if (!versions.has(key)) {
+    let version = null;
+    try {
+      const out = execFileSync(path, ["--version"], {
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: 10000,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+      version = out.match(/(\d+)\.(\d+)\.(\d+)(-\S+)?/);
+    } catch {
+      /* An unreadable binary ranks below any that reports a version. */
+    }
+    versions.set(key, version);
+  }
+  return versions.get(key);
+}
+
+// Highest release wins; a prerelease ranks below its release. Ties keep the earlier candidate.
+export function compareVersions(a, b) {
+  if (!a || !b) return a ? 1 : b ? -1 : 0;
+  for (const i of [1, 2, 3])
+    if (Number(a[i]) !== Number(b[i])) return Number(a[i]) - Number(b[i]);
+  if (!a[4] !== !b[4]) return a[4] ? -1 : 1;
+  return 0;
+}
+
+function newestCodex(paths) {
+  let best = paths[0],
+    bestVersion = codexVersion(best);
+  for (const path of paths.slice(1)) {
+    const version = codexVersion(path);
+    if (compareVersions(version, bestVersion) > 0)
+      [best, bestVersion] = [path, version];
+  }
+  return best;
 }
 
 export function cursorCommand() {
