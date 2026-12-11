@@ -365,6 +365,33 @@ test("Codex confirms watcher suspension only after the native Goal pauses and th
   }
 });
 
+test("Codex confirms watcher suspension outside Goal mode when the saved Goal is stopped", async (t) => {
+  for (const [saved, expected] of [[null, true], ["cleared", true], ["complete", true], [new Error("Goal lookup unavailable"), false]])
+    await t.test(String(saved), async () => {
+      let confirmed = false;
+      const f = codexFixture(
+        {
+          mode: "default",
+          session: { id: "native-goal", goal: { status: "cleared" } },
+          watchParked: () => { confirmed = true; },
+        },
+        saved,
+      );
+      try {
+        await f.started;
+        await flush();
+        f.abort.abort({ kind: "watch-yield" });
+        await flush();
+        f.notify("turn/completed", { turn: { id: "turn-1", status: "cancelled" } });
+        await f.run;
+        assert.equal(confirmed, expected);
+      } finally {
+        f.rpc.close();
+        await f.run.catch(() => {});
+      }
+    });
+});
+
 test("Codex confirms an owner pause only after the native Goal pauses and the turn ends", async () => {
   for (const pauseWorks of [true, false]) {
     let confirmed = false;

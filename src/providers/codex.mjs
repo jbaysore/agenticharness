@@ -412,9 +412,11 @@ export async function runCodex(ctx, { open = openCodex, setupTimeoutMs = 180_000
     )
       return;
     finished = true;
+    // A cleared or stopped Goal left on the session has nothing to pause.
     if (
       (parking === "watch-yield" || parking === "owner-pause") &&
-      ((!goal && goalStatus === null) || pauseAcknowledged)
+      ((!goal && (goalStatus === null || goalStopped(goalStatus))) ||
+        pauseAcknowledged)
     ) {
       if (parking === "watch-yield") ctx.watchParked?.();
       else ctx.ownerParked?.();
