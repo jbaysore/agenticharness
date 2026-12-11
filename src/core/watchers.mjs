@@ -27,6 +27,9 @@ const completes = (watch) =>
 const matches = (watch) =>
   watch.resumeOn.includes(watch.status) ||
   (watch.resumeOn.includes("complete") && completes(watch).has(watch.status));
+// A revision with no workflow for its branch never reports a check, so its CI
+// watch would otherwise wait out its whole expiry.
+const noChecksAfter = 30 * 60_000;
 const interval = (age) =>
   age >= 3_600_000 ? 300_000 : age >= 600_000 ? 120_000 : 60_000;
 const publicWatch = ({
@@ -1245,6 +1248,16 @@ export class Watchers {
           }
           watch.candidate = { fingerprint, since: checkedAt };
           watch.status = "settling";
+        } else if (
+          !result.items?.length &&
+          checkedAt - watch.createdAt >= noChecksAfter
+        ) {
+          this.finish(
+            watch,
+            "skipped",
+            `No CI checks started for this revision within ${noChecksAfter / 60_000} minutes. The repository may have no workflow for this branch.`,
+          );
+          continue;
         } else {
           watch.candidate = null;
           watch.status = "pending";

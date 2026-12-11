@@ -222,9 +222,32 @@ test("host polling uses no model; missing checks stay pending and terminal resul
   }
 });
 
+test("a revision that never reports a check stops waiting after 30 minutes", async () => {
+  const f = fixture();
+  try {
+    const watch = f.register();
+    f.end();
+    await f.controller.watchers.tick();
+    f.advance(29 * 60_000);
+    await f.controller.watchers.tick();
+    assert.equal(f.store.watchStore.get(watch.id).status, "pending");
+    f.advance(120_000);
+    await f.controller.watchers.tick();
+    const done = f.store.watchStore.get(watch.id);
+    assert.equal(done.status, "skipped");
+    assert.match(done.reason, /No CI checks started/);
+  } finally {
+    await f.close();
+  }
+});
+
 test("identical targets share polling across chats; duplicate registration returns the same ID", async () => {
   const f = fixture();
   try {
+    f.result = {
+      ...f.result,
+      items: [{ name: "ci", state: "pending", id: "check:1" }],
+    };
     const watch = f.register();
     assert.equal(f.register().id, watch.id);
     const chat2 = f.store.createConversation({

@@ -82,8 +82,8 @@ function ConversationView({ chat, onOpenWork, watchCards }) {
     if (user)
       return (
         <React.Fragment key={user.id}>
-          {watchCards(placed.get(user.id))}
           <UserTurn message={user} />
+          {watchCards(placed.get(user.id))}
         </React.Fragment>
       );
     const first = replies[0];
@@ -102,7 +102,12 @@ function ConversationView({ chat, onOpenWork, watchCards }) {
       }));
     // A turn whose only text was the plan leaves no empty byline. The card
     // already shows that plan.
-    if (!shown.some((part) => part.reply || part.steps.length)) return null;
+    if (!shown.some((part) => part.reply || part.steps.length)) {
+      const cards = replies.flatMap((m) => placed.get(m.id) ?? []);
+      return cards.length ? (
+        <React.Fragment key={first.id}>{watchCards(cards)}</React.Fragment>
+      ) : null;
+    }
     const model = first.model !== lastModel ? first.model : null;
     lastModel = first.model;
     const lastWork = shown.findLastIndex((part) => part.steps.length),
@@ -148,6 +153,7 @@ function ConversationView({ chat, onOpenWork, watchCards }) {
                 onOpenWork={onOpenWork}
               />
             )}
+            {message && watchCards(placed.get(message.id))}
           </React.Fragment>
         ))}
       </article>

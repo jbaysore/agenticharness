@@ -349,11 +349,14 @@ try {
   await app.controller.watchers.tick();
   now += 5_000;
   await app.controller.watchers.tick();
-  await expect(cards).toContainText("Command finished");
-  await expect(cards).toContainText("Waiting for pull request");
-  await expect(cards).toContainText("File condition met");
+  // Finished cards stay in the turn that registered them; the pull request
+  // still being watched stays at the end.
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first()).toContainText("Command finished");
+  await expect(cards.first()).toContainText("File condition met");
+  await expect(cards.last()).toContainText("Waiting for pull request");
   await expect(
-    cards.getByRole("img", { name: "Watching pull request" }),
+    cards.last().getByRole("img", { name: "Watching pull request" }),
   ).toBeVisible();
   commandDone = false;
   const live = app.store.createConversation({
