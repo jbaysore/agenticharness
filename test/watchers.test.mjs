@@ -1354,7 +1354,7 @@ test("quiet command watches investigate after ten minutes, using heartbeat witho
   }
 });
 
-test("active command and log watches postpone quiet reviews but still investigate hourly", async () => {
+test("active command and log watches postpone quiet reviews but still investigate within the cache hour", async () => {
   const root = await mkdtemp(join(tmpdir(), "harness-active-watch-"));
   let f,
     outputBytes = 0;
@@ -1393,13 +1393,14 @@ test("active command and log watches postpone quiet reviews but still investigat
     });
     f.arm(command);
     f.arm(file);
-    for (let step = 1; step <= 12; step++) {
+    const steps = activeReviewInterval / 300_000;
+    for (let step = 1; step <= steps; step++) {
       f.advance(300_000);
       outputBytes++;
       await writeFile(join(root, "progress.log"), "working ".repeat(step));
       await f.controller.watchers.tick();
       await finishRuns(f.controller);
-      if (step < 12) assert.equal(texts.length, 0);
+      if (step < steps) assert.equal(texts.length, 0);
     }
     await f.controller.watchers.tick();
     await finishRuns(f.controller);

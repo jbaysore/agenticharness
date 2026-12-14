@@ -42,7 +42,10 @@ const publicWatch = ({
 }) => watch;
 const localInterval = 5_000;
 export const quietReviewInterval = 600_000;
-export const activeReviewInterval = 3_600_000;
+// Claude's subscription prompt cache lasts an hour. Waking a parked chat just
+// after it expires rewrites the whole context, which costs far more than
+// rereading it, so active reviews land a few minutes inside that window.
+export const activeReviewInterval = 55 * 60_000;
 const localWatch = (watch) => ["command", "file"].includes(watch.kind);
 const hasReviewSchedule = (watch) =>
   localWatch(watch) || watch.reviewAfterMinutes !== undefined;
@@ -1272,7 +1275,7 @@ export class Watchers {
   }
   reviewPrompt(watch) {
     const schedule = watch.reviewAfterMinutes === undefined
-      ? "Quiet waits are reviewed after 10 minutes and continuously active waits are reviewed hourly."
+      ? "Quiet waits are reviewed after 10 minutes and continuously active waits are reviewed every 55 minutes."
       : `Yielding again starts another ${watch.reviewAfterMinutes}-minute review interval.`;
     const minutes = Math.max(
       0,
