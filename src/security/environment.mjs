@@ -3,12 +3,12 @@ import { execFileSync } from "node:child_process";
 import { join, dirname } from "node:path";
 import { homedir } from "node:os";
 
-let registeredSearchDirectory;
+let registeredResources;
 
-// The Windows desktop app bundles ripgrep, but its resources directory is not
-// on a standalone host's PATH. Reuse the installed tool without downloading it
-// or replacing tools the user already has on PATH.
-function bundledSearchDirectory(source) {
+// The Windows desktop app bundles ripgrep and the Codex CLI, but its versioned
+// resources directory is not on a standalone host's PATH. Find the newest
+// installed package that ships `file` without downloading anything.
+export function codexAppResources(source = process.env, file = "rg.exe") {
   const programFiles = Object.entries(source).find(
     ([key]) => key.toLowerCase() === "programfiles",
   )?.[1];
@@ -21,18 +21,16 @@ function bundledSearchDirectory(source) {
       )
       .sort((a, b) => b.localeCompare(a, "en", { numeric: true }))) {
       const resources = join(packages, name, "app", "resources");
-      if (existsSync(join(resources, "rg.exe"))) return resources;
+      if (existsSync(join(resources, file))) return resources;
     }
   } catch {
     // A normal desktop token can read its package but cannot list WindowsApps.
   }
-  if (
-    registeredSearchDirectory &&
-    existsSync(join(registeredSearchDirectory, "rg.exe"))
-  )
-    return registeredSearchDirectory;
-  if (registeredSearchDirectory !== null) {
-    registeredSearchDirectory = null;
+  // An app update removes the cached directory, so look the package up again.
+  if (registeredResources && existsSync(registeredResources))
+    return existsSync(join(registeredResources, file)) ? registeredResources : null;
+  if (registeredResources !== null) {
+    registeredResources = null;
     try {
       const installed = execFileSync(
         "powershell.exe",
@@ -50,16 +48,15 @@ function bundledSearchDirectory(source) {
           stdio: ["ignore", "pipe", "ignore"],
         },
       ).trim();
-      if (
-        installed &&
-        existsSync(join(installed, "app", "resources", "rg.exe"))
-      )
-        registeredSearchDirectory = join(installed, "app", "resources");
+      if (installed && existsSync(join(installed, "app", "resources")))
+        registeredResources = join(installed, "app", "resources");
     } catch {
-      // A CLI-only installation does not supply a bundled search tool.
+      // A CLI-only installation has no app package.
     }
   }
-  return registeredSearchDirectory;
+  return registeredResources && existsSync(join(registeredResources, file))
+    ? registeredResources
+    : null;
 }
 
 // Credentials remain in the providers' own stores. Never read or proxy OAuth tokens.
@@ -90,7 +87,7 @@ export function subscriptionEnvironment(
     const claude =
       env.HARNESS_CLAUDE_PATH ?? join(home, ".local", "bin", "claude.exe");
     const directories = [
-      bundledSearchDirectory(env),
+      codexAppResources(env),
       existsSync(claude) ? dirname(claude) : null,
     ].filter(Boolean);
     for (const directory of directories) {

@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
+import { codexAppResources } from "../security/environment.mjs";
 
 export function executable(name) {
   const override = process.env[`HARNESS_${name.toUpperCase()}_PATH`];
@@ -26,9 +27,14 @@ export function executable(name) {
           .filter((p) => existsSync(p))
           .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs),
       );
+    // The app now ships its current CLI in its package, which only agent shells
+    // have on PATH; the host must find it itself or it launches the stale copy.
+    const resources =
+      process.platform === "win32" && codexAppResources(process.env, "codex.exe");
+    if (resources) candidates.unshift(join(resources, "codex.exe"));
   }
   try {
-    // The Codex app stopped refreshing its LOCALAPPDATA copy, so also consider PATH.
+    // Also consider PATH, where a standalone CLI install may be newer still.
     if (name === "codex" || !candidates.some((path) => existsSync(path)))
       candidates.push(
         ...execFileSync(
