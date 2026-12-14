@@ -373,6 +373,46 @@ try {
   await send.click();
   await sent({ allow: true, answers: { code: "rc-9" } });
 
+  // Answer boxes take files like the composer: pick, paste, and Enter sends.
+  await ask("claude", [
+    { id: "shot", question: "Show me the broken screen.", answer: "text" },
+  ]);
+  await approval.getByLabel("Upload files").setInputFiles({
+    name: "notes.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("steps to reproduce"),
+  });
+  await expect(approval.getByText("notes.txt")).toBeVisible();
+  const shot = approval.getByRole("textbox", {
+    name: "Show me the broken screen.",
+    exact: true,
+  });
+  await shot.evaluate((field) => {
+    const data = new DataTransfer();
+    data.items.add(
+      new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], "image.png", {
+        type: "image/png",
+      }),
+    );
+    field.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+    );
+  });
+  await expect(approval.getByRole("img", { name: /^Screenshot-/ })).toBeVisible();
+  await expect(send).toBeEnabled();
+  await approval.screenshot({
+    path: ".local/screenshots/question-attachments.png",
+  });
+  await shot.press("Enter");
+  await expect(approval).toHaveCount(0);
+  await expect.poll(() => received.at(-1)?.answers?.shot ?? "").toMatch(
+    /^See attached files\.\n\nFiles attached by the user[\s\S]*notes\.txt[\s\S]*Screenshot-/,
+  );
+  expect(received.at(-1).attachments.shot.map((f) => f.name)).toEqual([
+    "notes.txt",
+    expect.stringMatching(/^Screenshot-\d+-image\.png$/),
+  ]);
+
   await ask("codex", [
     {
       id: "merged",

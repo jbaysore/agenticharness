@@ -3970,6 +3970,47 @@ button:has(> .tab-dot) {
 .question-custom textarea:focus-visible {
   border-color: var(--signal);
 }
+.question-custom > label {
+  margin-bottom: 6px;
+}
+/* Answer boxes take files like the composer, in a smaller frame. */
+.answer-field {
+  background: var(--bg);
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  overflow: hidden;
+}
+.answer-field:focus-within,
+.answer-field.dragging {
+  border-color: var(--signal);
+}
+.answer-field > .attachments {
+  padding: 8px 10px 0;
+  margin: 0;
+  max-height: 140px;
+  overflow: auto;
+}
+.answer-field > .attachment-status {
+  padding: 8px 10px 0;
+}
+.answer-field textarea,
+.answer-field textarea:focus,
+.answer-field textarea:focus-visible {
+  border: 0;
+  background: transparent;
+  resize: none;
+}
+.answer-field-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px 6px;
+  min-width: 0;
+}
+.answer-field-controls .error-text {
+  margin: 0;
+  font-size: 12px;
+}
 .approval .plan-body {
   max-height: 420px;
   overflow: auto;

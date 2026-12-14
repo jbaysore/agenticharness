@@ -1,4 +1,5 @@
 import React, { useId } from "react";
+import { AttachmentField } from "./attachments.jsx";
 import {
   questionAnswer,
   questionIdentity,
@@ -10,7 +11,14 @@ export { questionAnswer };
 
 const multipleChoice = (q) => q.multiple || q.multiSelect;
 
-export function QuestionField({ question: q, value = {}, onChange, disabled }) {
+export function QuestionField({
+  question: q,
+  value = {},
+  onChange,
+  disabled,
+  projectId,
+  onSubmit,
+}) {
   const id = useId(),
     kind = questionKind(q),
     multiple = multipleChoice(q),
@@ -30,14 +38,19 @@ export function QuestionField({ question: q, value = {}, onChange, disabled }) {
       <fieldset className="agent-question" disabled={disabled}>
         <legend id={legendId}>{q.question ?? q.header}</legend>
         <div className="question-custom">
-          <textarea
+          <AttachmentField
             rows={3}
             autoFocus
             aria-labelledby={legendId}
             value={value.text ?? ""}
             placeholder={q.placeholder?.trim() || "Write your answer…"}
             autoComplete="off"
-            onChange={(e) => onChange({ ...value, text: e.target.value })}
+            projectId={projectId}
+            files={value.attachments}
+            disabled={disabled}
+            onSubmit={onSubmit}
+            onFiles={(attachments) => onChange({ ...value, attachments })}
+            onChange={(text) => onChange({ ...value, text })}
           />
         </div>
       </fieldset>
@@ -156,17 +169,25 @@ export function QuestionField({ question: q, value = {}, onChange, disabled }) {
         </>
       )}
       {custom && (
-        <label className="question-custom">
-          {hasOptions ? "Your Other response" : "Your response"}
-          <textarea
+        <div className="question-custom">
+          <label id={`${id}-custom`}>
+            {hasOptions ? "Your Other response" : "Your response"}
+          </label>
+          <AttachmentField
             rows={3}
             autoFocus={hasOptions}
+            aria-labelledby={`${id}-custom`}
             value={value.text ?? ""}
             placeholder="Write your answer…"
             autoComplete="off"
-            onChange={(e) => onChange({ ...value, text: e.target.value })}
+            projectId={projectId}
+            files={value.attachments}
+            disabled={disabled}
+            onSubmit={onSubmit}
+            onFiles={(attachments) => onChange({ ...value, attachments })}
+            onChange={(text) => onChange({ ...value, text })}
           />
-        </label>
+        </div>
       )}
     </fieldset>
   );

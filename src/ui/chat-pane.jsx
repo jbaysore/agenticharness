@@ -9,7 +9,7 @@ import {
   readDraftAttachments,
   saveDraftAttachments,
 } from "./drafts.mjs";
-import { Attachments } from "./attachments.jsx";
+import { Attachments, uploadAttachment } from "./attachments.jsx";
 import { useChatScroll } from "./chat-scroll.jsx";
 import { ModelPicker } from "./model-picker.jsx";
 import { ClaudeSignIn } from "./claude-sign-in.jsx";
@@ -640,27 +640,8 @@ export function ChatPane({
         saveDraftAttachments(draftKey, []);
       }
       for (const file of files) {
-        if (file.size > 20 * 1024 * 1024) {
-          report(
-            new Error(
-              `${file.name} is too large. Files must be 20 MB or smaller.`,
-            ),
-          );
-          continue;
-        }
-        const name =
-          pasted && file.type.startsWith("image/")
-            ? `Screenshot-${Date.now()}-${file.name || "image.png"}`
-            : file.name || "attachment";
         try {
-          const saved = await api(
-            `/api/projects/${projectId}/attachments`,
-            file,
-            "POST",
-            {
-              "X-Harness-Filename": encodeURIComponent(name),
-            },
-          );
+          const saved = await uploadAttachment(projectId, file, pasted);
           setAttachments((current) => [...current, saved]);
         } catch (e) {
           report(e);
@@ -674,11 +655,15 @@ export function ChatPane({
       input.current?.focus();
     }
   }
-  async function send(override, turnMode = mode, { planRevisionOf = null } = {}) {
+  async function send(
+    override,
+    turnMode = mode,
+    { planRevisionOf = null, files: feedbackFiles = [] } = {},
+  ) {
     const planFeedback = planRevisionOf !== null;
     const text = typeof override === "string" ? override : draft;
     const prepared = planFeedback ? { text } : prepareMessage(text);
-    const files = planFeedback ? [] : attachments;
+    const files = planFeedback ? feedbackFiles : attachments;
     const hasBody = !!prepared.text.trim() || files.length > 0;
     // /ask alone switches mode. /queue or /steer alone does nothing.
     if (!hasBody) {
@@ -1317,6 +1302,7 @@ export function ChatPane({
         {planReady && (
           <Approval
             key={planReady.runId}
+            projectId={chat.project_id}
             initialFeedback={pendingFeedback?.planRevisionOf === planReady.runId
               ? pendingFeedback.text
               : undefined}
@@ -1337,7 +1323,10 @@ export function ChatPane({
                 const sent = await send(
                   answer.reason,
                   "plan",
-                  { planRevisionOf: planReady.runId },
+                  {
+                    planRevisionOf: planReady.runId,
+                    files: answer.attachments ?? [],
+                  },
                 );
                 if (!sent)
                   throw new Error(
@@ -1354,6 +1343,7 @@ export function ChatPane({
           <Approval
             key={a.id}
             approval={a}
+            projectId={chat.project_id}
             review={
               a.request?.kind === "plan" ? reviewFor(a.run_id, a.request.plan) : null
             }
@@ -1366,7 +1356,16 @@ export function ChatPane({
                     })
                 : undefined
             }
-            onAnswer={(answer) => api("/api/approvals/" + a.id, answer)}
+            onAnswer={(answer) =>
+              api("/api/approvals/" + a.id, {
+                ...answer,
+                ...(answer.attachments && {
+                  attachments: Array.isArray(answer.attachments)
+                    ? answer.attachments.map((f) => f.id)
+                    : answer.attachments,
+                }),
+              })
+            }
           />
         ))}
       </div>

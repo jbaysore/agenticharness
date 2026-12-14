@@ -68,7 +68,12 @@ import { commandInstructions } from "./command-shells.mjs";
 import { executeCommand, prepareWatchedCommand } from "./command-tool.mjs";
 import { Reliability } from "./reliability-service.mjs";
 import { browserGateway, browserTitle } from "./browser.mjs";
-import { checkQuestions, QUESTION_INSTRUCTIONS } from "./questions.mjs";
+import {
+  attachToAnswers,
+  checkQuestions,
+  questionIdentity,
+  QUESTION_INSTRUCTIONS,
+} from "./questions.mjs";
 import { DENIAL_REASON_MAX, denialMessage } from "./denials.mjs";
 import {
   checkComputerControl,
@@ -2985,6 +2990,7 @@ export class Controller extends EventEmitter {
         throw new Error(`Keep the reason to ${DENIAL_REASON_MAX.toLocaleString("en-US")} characters.`);
       result.reason = reason;
     }
+    this.attachToAnswer(approval, answer.attachments, result);
     if (this.store.resolveApproval(id, result)) {
       const active = this.active.get(approval.conversation_id);
       const revising = approval.request.kind === "plan" && result.reason &&
@@ -3002,6 +3008,39 @@ export class Controller extends EventEmitter {
       );
     }
     return this.store.approval(id);
+  }
+  // Files attached in an answer box reach the agent as host paths, appended
+  // to the written answer or plan feedback they belong to.
+  attachToAnswer(approval, attachments, result) {
+    if (!attachments || typeof attachments !== "object") return;
+    const files = (ids) =>
+      resolveAttachments(
+        this.store,
+        this.store.conversation(approval.conversation_id).project_id,
+        ids,
+        this.dataDir,
+      );
+    const { kind, questions } = approval.request;
+    if (kind === "question" && result.allow && !Array.isArray(attachments)) {
+      const attached = {};
+      for (const q of questions ?? []) {
+        const id = questionIdentity(q);
+        if (attachments[id]?.length && result.answers[id] !== undefined)
+          attached[id] = files(attachments[id]);
+      }
+      if (!Object.keys(attached).length) return;
+      result.answers = attachToAnswers(questions, result.answers, (id) =>
+        attached[id] ? attachmentContext(attached[id]) : "",
+      );
+      result.attachments = Object.fromEntries(
+        Object.entries(attached).map(([id, f]) => [id, f.map(attachmentInfo)]),
+      );
+    } else if (kind === "plan" && result.reason && Array.isArray(attachments)) {
+      if (!attachments.length) return;
+      const attached = files(attachments);
+      result.reason += attachmentContext(attached);
+      result.attachments = attached.map(attachmentInfo);
+    }
   }
   cancel(chatId) {
     this.watchers.invalidate(chatId, "Stop revoked automatic follow-up.");

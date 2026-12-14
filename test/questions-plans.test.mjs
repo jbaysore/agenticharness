@@ -11,6 +11,7 @@ import {
   claudeQuestionAnswers,
   codexQuestionAnswers,
   questionAnswer,
+  questionAttachments,
   questionPage,
 } from "../src/core/questions.mjs";
 import { proposalText, taggedProposal, visibleReply } from "../src/core/plans.mjs";
@@ -139,6 +140,118 @@ test("a done question confirms immediately and a text question waits for a value
   assert.equal(questionAnswer(asked[0], { done: true }), "Done");
   assert.equal(questionAnswer(asked[1], { text: "  rc-9  " }), "rc-9");
   assert.equal(questionAnswer(asked[1], { text: "   " }), undefined);
+});
+
+test("files in an answer box answer a written question and stay out of plain choices", () => {
+  const text = { id: "shot", question: "Show me the bug.", answer: "text" },
+    pick = {
+      id: "pick",
+      question: "Which?",
+      multiSelect: true,
+      options: [
+        { label: "A", description: "First" },
+        { label: "B", description: "Second" },
+      ],
+    },
+    files = [{ id: "f1" }, { id: "f2" }];
+  assert.equal(questionAnswer(text, { attachments: files }), "See attached files.");
+  assert.equal(questionAnswer(text, { text: "here", attachments: files }), "here");
+  assert.deepEqual(questionAttachments(text, { attachments: files }), ["f1", "f2"]);
+  assert.equal(
+    questionPage([text], { shot: questionAnswer(text, { attachments: files }) })
+      .primaryEnabled,
+    true,
+  );
+  // Files belong to Other; unchecking Other drops them from the answer.
+  assert.deepEqual(
+    questionAnswer(pick, { selected: [0], other: true, attachments: files }),
+    ["A", "See attached files."],
+  );
+  assert.deepEqual(
+    questionAttachments(pick, { selected: [0], other: false, attachments: files }),
+    [],
+  );
+  assert.deepEqual(
+    questionAnswer(pick, { selected: [1], other: false, attachments: files }),
+    ["B"],
+  );
+});
+
+test("attached files reach the agent as paths on the answer they belong to", async (t) => {
+  const dataDir = await mkdtemp(join(process.cwd(), ".answer-files-")),
+    store = new Store(":memory:"),
+    controller = new Controller(store, { dataDir });
+  t.after(async () => {
+    store.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const project = store.addProject("fixture", "C:\\fixture"),
+    other = store.addProject("other", "C:\\other"),
+    chat = store.createConversation({ projectId: project.id }),
+    run = store.createRun({
+      conversationId: chat.id,
+      actionId: "answer-files",
+      provider: "claude",
+      model: "test",
+      text: "fixture",
+    });
+  const own = "11111111-1111-4111-8111-111111111111",
+    foreign = "22222222-2222-4222-8222-222222222222";
+  store.addAttachment({ id: own, projectId: project.id, name: "shot.png", type: "image/png", size: 3 });
+  store.addAttachment({ id: foreign, projectId: other.id, name: "x.txt", type: "application/octet-stream", size: 1 });
+  const questions = [
+    { id: "why", question: "What happened?", answer: "text" },
+    {
+      id: "pick",
+      question: "Which?",
+      multiSelect: true,
+      options: [
+        { label: "A", description: "First" },
+        { label: "B", description: "Second" },
+      ],
+    },
+  ];
+  const ask = () => {
+    const waiting = controller.waitApproval(
+      run,
+      { kind: "question", questions },
+      new AbortController().signal,
+    );
+    return { waiting, id: store.pendingApprovals(chat.id).at(-1).id };
+  };
+  const first = ask();
+  assert.throws(
+    () =>
+      controller.answer(first.id, {
+        allow: true,
+        answers: { why: "See attached files.", pick: ["A"] },
+        attachments: { why: [foreign] },
+      }),
+    /not found in this project/,
+  );
+  controller.answer(first.id, {
+    allow: true,
+    answers: { why: "See attached files.", pick: ["A", "also this"] },
+    attachments: { why: [own], pick: [own], ghost: [foreign] },
+  });
+  const answered = await first.waiting;
+  assert.match(answered.answers.why, /^See attached files\.\n\nFiles attached by the user/);
+  assert.ok(answered.answers.why.includes(JSON.stringify(join(dataDir, "attachments", own, "shot.png"))));
+  assert.equal(answered.answers.pick[0], "A");
+  assert.match(answered.answers.pick[1], /^also this\n\nFiles attached/);
+  assert.deepEqual(Object.keys(answered.attachments), ["why", "pick"]);
+  assert.equal(answered.attachments.why[0].path, undefined);
+  const plan = controller.waitApproval(
+    run,
+    { kind: "plan", plan: "Do it." },
+    new AbortController().signal,
+  );
+  controller.answer(store.pendingApprovals(chat.id).at(-1).id, {
+    allow: false,
+    reason: "Match this mockup.",
+    attachments: [own],
+  });
+  assert.match((await plan).reason, /^Match this mockup\.\n\nFiles attached by the user/);
 });
 
 test("several questions advance one page at a time and send only at the end", () => {

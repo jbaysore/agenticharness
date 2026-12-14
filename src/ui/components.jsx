@@ -1,10 +1,11 @@
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useEffect, useId, useState, useMemo } from "react";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { providerName } from "./voice.mjs";
 import { secondsRemaining, serverClock } from "./clock.mjs";
 import { QuestionField, questionId, questionAnswer } from "./question-form.jsx";
-import { questionPage } from "../core/questions.mjs";
+import { questionAttachments, questionPage } from "../core/questions.mjs";
+import { AttachmentField } from "./attachments.jsx";
 import { DENIAL_REASON_MAX } from "../core/denials.mjs";
 import { rewriteHarnessLinks } from "./file-links.mjs";
 
@@ -286,12 +287,21 @@ function PlanReview({ review, disabled, onSend }) {
   );
 }
 
-export function Approval({ approval, onAnswer, review, onReview, initialFeedback = "" }) {
+export function Approval({
+  approval,
+  onAnswer,
+  review,
+  onReview,
+  initialFeedback = "",
+  projectId,
+}) {
   const [responses, setResponses] = useState({}),
     [page, setPage] = useState(0),
     [revisingPlan, setRevisingPlan] = useState(Boolean(initialFeedback)),
     [declining, setDeclining] = useState(false),
     [feedback, setFeedback] = useState(initialFeedback),
+    [feedbackFiles, setFeedbackFiles] = useState([]),
+    feedbackLabel = useId(),
     [submitting, setSubmitting] = useState(false),
     [copied, setCopied] = useState(false),
     r = approval.request,
@@ -320,6 +330,50 @@ export function Approval({ approval, onAnswer, review, onReview, initialFeedback
       setProblem(error.message);
       setSubmitting(false);
     }
+  };
+  const attachedFiles = (responses) =>
+    Object.fromEntries(
+      (r.questions ?? [])
+        .map((q) => [questionId(q), questionAttachments(q, responses[questionId(q)])])
+        .filter(([, ids]) => ids.length),
+    );
+  const sendAnswers = (responses) =>
+    respond({
+      allow: true,
+      answers: Object.fromEntries(
+        (r.questions ?? []).map((q) => [
+          questionId(q),
+          questionAnswer(q, responses[questionId(q)]),
+        ]),
+      ),
+      attachments: attachedFiles(responses),
+    });
+  const sendFeedback = () =>
+    respond({
+      allow: false,
+      reason: feedback.trim(),
+      attachments: feedbackFiles,
+    });
+  const primaryDisabled =
+    submitting ||
+    (r.kind === "plan" &&
+      (revisingPlan ? !feedback.trim() : !r.plan?.trim())) ||
+    (step && !step.primaryEnabled);
+  const primary = () => {
+    if (primaryDisabled) return;
+    if (r.kind === "plan" && revisingPlan) sendFeedback();
+    else if (step?.confirm) {
+      const id = questionId(current);
+      const marked = { ...responses, [id]: { done: true } };
+      if (step.primary === "next") {
+        setResponses(marked);
+        setPage(step.index + 1);
+        return;
+      }
+      sendAnswers(marked);
+    } else if (step?.primary === "next") setPage(step.index + 1);
+    else if (step) sendAnswers(responses);
+    else respond({ allow: true, answers });
   };
   const copyPlan = () =>
     navigator.clipboard?.writeText(r.plan).then(() => {
@@ -404,6 +458,8 @@ export function Approval({ approval, onAnswer, review, onReview, initialFeedback
               question={current}
               value={responses[questionId(current)]}
               disabled={submitting}
+              projectId={projectId}
+              onSubmit={primary}
               onChange={(value) =>
                 setResponses((prior) => ({
                   ...prior,
@@ -431,17 +487,22 @@ export function Approval({ approval, onAnswer, review, onReview, initialFeedback
         />
       )}
       {r.kind === "plan" && revisingPlan && (
-        <label className="question-custom">
-          What should change?
-          <textarea
+        <div className="question-custom">
+          <label id={feedbackLabel}>What should change?</label>
+          <AttachmentField
             autoFocus
             rows={3}
+            aria-labelledby={feedbackLabel}
             value={feedback}
             disabled={submitting}
             placeholder="Tell the agent what is wrong or missing in the plan."
-            onChange={(e) => setFeedback(e.target.value)}
+            projectId={projectId}
+            files={feedbackFiles}
+            onFiles={setFeedbackFiles}
+            onSubmit={primary}
+            onChange={setFeedback}
           />
-        </label>
+        </div>
       )}
       {problem && <p className="error-text">{problem}</p>}
       {declining && (
@@ -539,35 +600,8 @@ export function Approval({ approval, onAnswer, review, onReview, initialFeedback
         )}
         <button
           className="primary"
-          disabled={
-            submitting ||
-            (r.kind === "plan" &&
-              (revisingPlan ? !feedback.trim() : !r.plan?.trim())) ||
-            (step && !step.primaryEnabled)
-          }
-          onClick={() => {
-            if (r.kind === "plan" && revisingPlan)
-              respond({ allow: false, reason: feedback.trim() });
-            else if (step?.confirm) {
-              const id = questionId(current);
-              const marked = { ...responses, [id]: { done: true } };
-              if (step.primary === "next") {
-                setResponses(marked);
-                setPage(step.index + 1);
-                return;
-              }
-              respond({
-                allow: true,
-                answers: Object.fromEntries(
-                  (r.questions ?? []).map((q) => [
-                    questionId(q),
-                    questionAnswer(q, marked[questionId(q)]),
-                  ]),
-                ),
-              });
-            } else if (step?.primary === "next") setPage(step.index + 1);
-            else respond({ allow: true, answers });
-          }}
+          disabled={primaryDisabled}
+          onClick={primary}
         >
           {r.kind === "question"
             ? step?.confirm

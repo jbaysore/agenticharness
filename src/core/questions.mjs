@@ -55,20 +55,47 @@ const multipleChoice = (q) => q.multiple || q.multiSelect;
 const optionValue = (q, option) =>
   q.selectionOnly ? option.id : (option.label ?? option);
 
+// Files attached to the written part of an answer: a text answer, or Other.
+export function questionAttachments(q, response = {}) {
+  const kind = questionKind(q);
+  const written = kind === "text" || (kind === "choice" && response?.other);
+  return written && Array.isArray(response?.attachments)
+    ? response.attachments.map((f) => f.id)
+    : [];
+}
+
+export const ATTACHED_ONLY_ANSWER = "See attached files.";
+
 export function questionAnswer(q, response = {}) {
   const kind = questionKind(q);
   if (kind === "done") return response?.done ? "Done" : undefined;
-  if (kind === "text") {
-    const text = typeof response?.text === "string" ? response.text.trim() : "";
-    return text || undefined;
-  }
-  if (response?.other && !response.text?.trim()) return undefined;
+  const text = typeof response?.text === "string" ? response.text.trim() : "";
+  const written =
+    text ||
+    (questionAttachments(q, response).length ? ATTACHED_ONLY_ANSWER : "");
+  if (kind === "text") return written || undefined;
+  if (response?.other && !written) return undefined;
   const values = (response?.selected ?? []).map((i) =>
     optionValue(q, q.options[i]),
   );
-  if (response?.other && response.text?.trim()) values.push(response.text.trim());
+  if (response?.other) values.push(written);
   if (!values.length) return undefined;
   return multipleChoice(q) ? values : values[0];
+}
+
+// Appends where attached files live to the written part of each answer.
+// The written part is the text answer, or Other, the last value of a choice.
+export function attachToAnswers(questions, answers, context) {
+  const next = { ...answers };
+  for (const q of questions ?? []) {
+    const id = questionIdentity(q),
+      extra = context(id);
+    if (!extra || next[id] === undefined) continue;
+    next[id] = Array.isArray(next[id])
+      ? [...next[id].slice(0, -1), next[id].at(-1) + extra]
+      : next[id] + extra;
+  }
+  return next;
 }
 
 // One question per page once a turn asks more than one. Answers are the
