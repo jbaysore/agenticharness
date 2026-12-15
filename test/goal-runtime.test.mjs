@@ -127,7 +127,9 @@ test("Claude cannot complete an earlier question without the current Goal identi
       assert.equal(result.goalId, goalId);
       assert.notEqual(ctx.goalProgress().status, "complete");
     }
-    await ctx.history("update_goal_progress", { phases });
+    // A short receipt: the objective and phases are not echoed into context.
+    assert.deepEqual(await ctx.history("update_goal_progress", { phases }),
+      { saved: true, goalId, status: ctx.goalProgress().status, phases: phases.length });
     assert.match((await ctx.history("complete_goal", { goalId, evidence })).error, /verify every phase/);
     await ctx.history("update_goal_progress", { phases: phases.map((p) => ({ ...p, status: "completed" })) });
     assert.ok((await ctx.history("complete_goal", { goalId: "stale-goal", evidence: "Verified" })).error);

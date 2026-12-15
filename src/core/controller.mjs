@@ -1385,7 +1385,9 @@ export class Controller extends EventEmitter {
         const saved = this.store.conversation(chat.id)?.goalProgress;
         if (!progress && !["starting", "active", "unknown"].includes(saved?.status))
           return { error: "This Goal is no longer accepting progress." };
-        return { progress: saved };
+        // The agent already holds the phases it sent. Echoing the saved
+        // progress would add the full objective to its context on every call.
+        return { saved: true, goalId: saved?.goalId, status: saved?.status, phases: saved?.phases?.length ?? 0 };
       } catch (error) { return { error: error.message }; }
     };
     this.bridgeGoalProgress.set(token, reportGoalProgress);
