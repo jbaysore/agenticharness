@@ -32,7 +32,7 @@ async function fixture({ workers = [luna, haiku], actions } = {}) {
   );
   await writeFile(join(root, ".env"), "SECRET=1\n");
   const git = (...args) =>
-    execFileSync("git", ["-C", root, ...args], { stdio: "pipe" });
+    execFileSync("git", ["-C", root, ...args], { stdio: "pipe", windowsHide: true });
   git("init", "-q");
   git("config", "user.email", "test@example.invalid");
   git("config", "user.name", "Test");

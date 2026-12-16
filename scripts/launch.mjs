@@ -310,17 +310,21 @@ try {
     ),
   ].find((p) => existsSync(p));
   // An app window has no browser chrome and uses the normal, persistent Edge profile.
-  const child = edge
-    ? spawn(edge, ["--app=" + url], {
-        detached: true,
-        stdio: "ignore",
-        windowsHide: false,
-      })
-    : spawn("rundll32.exe", ["url.dll,FileProtocolHandler", url], {
-        detached: true,
-        stdio: "ignore",
-        windowsHide: true,
-      });
+  let child;
+  if (edge) {
+    // invariant-ignore hidden-process: Edge must show the user's Harness window.
+    child = spawn(edge, ["--app=" + url], {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: false,
+    });
+  } else {
+    child = spawn("rundll32.exe", ["url.dll,FileProtocolHandler", url], {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
+    });
+  }
   child.unref();
   }
 } catch (error) {
@@ -335,6 +339,7 @@ try {
     process.argv.includes("--no-browser") ||
     process.argv.includes("--supervise");
   if (!headless) {
+    // invariant-ignore hidden-process: Show the startup error log to the user in Notepad.
     const child = spawn("notepad.exe", [join(dataDir, "launcher-errors.log")], {
       detached: true,
       stdio: "ignore",

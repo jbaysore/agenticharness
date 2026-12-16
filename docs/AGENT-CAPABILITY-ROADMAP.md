@@ -23,7 +23,7 @@ not a specification.
 | 2   | Skill-writer skill                            | Done    | none                         |
 | 3   | Gardening skills (docs, code, Memory Web)     | Done    | 6 adds scheduling            |
 | 4   | `consult` tool: ask the other provider        | Done    | 1 helps tune it              |
-| 5   | Project invariant checks with fix-it messages | Planned | 1 helps find them            |
+| 5   | Project invariant checks with fix-it messages | Done    | 1 helps find them            |
 | 6   | Heartbeat and recurring schedules             | Planned | none                         |
 | 7   | Fixed context cost audit                      | Explore | none                         |
 | 8   | Land-conflict helper                          | Explore | 1 can count conflicts first  |
@@ -96,29 +96,17 @@ diff. It can make up to 16 read-only repository calls. Expand the chat card
 for the question and answer. Failure reports group consultations by outcome
 and reason. A successful consultation alone is no indication of failure.
 
-## Planned
-
 ### 5. Project invariant checks with fix-it messages
 
-Why: OpenAI's team turns repeated mistakes into custom lints whose error
-messages tell the agent how to fix the problem. Harness has no linter beyond
-Prettier, and several Memory Web lessons are exactly this kind of rule, for
-example every child process launch needs windowsHide: true (visible console
-popups), and processIdentity takes a pid, not a runner object.
+Run `npm run check:invariants` or `npm test`. The same local check runs
+before landing when the project's **Check before landing** setting is
+`node scripts/check-invariants.mjs`. It checks background Node launches
+for `windowsHide: true`, PID lookups for runner objects and `killIfMatched`
+calls for bare PIDs or incomplete records. Failures identify the call,
+explain the risk and suggest a fix. A one-call exemption requires a reason.
+See [Project invariant checks](INVARIANTS.md) for coverage and examples.
 
-Brief:
-
-> Scope a project invariant check script for Harness. Read
-> docs/AGENT-CAPABILITY-ROADMAP.md ("How each item starts" and item 5) first;
-> plan with the owner before implementing. Starting idea: a script wired into
-> npm test so land_changes runs it. Candidate rules come from fix commits in git
-> history, from Memory Web lessons and gotchas for the agentic-harness project,
-> and from the latest failure report's groups (item 1); start with windowsHide
-> on every spawn/execFile/fork call. Only rules
-> a simple static check can verify with few false positives. Each failure
-> message says what is wrong, why it matters in one line, and exactly how to fix
-> it, since an agent will read it; an inline exemption comment with a reason is
-> allowed. Present the candidate rule list to the owner before writing any.
+## Planned
 
 ### 6. Heartbeat and recurring schedules
 
