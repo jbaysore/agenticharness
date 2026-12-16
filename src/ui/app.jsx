@@ -24,6 +24,7 @@ import { terminalGroups } from "./terminal-groups.mjs";
 import { BrowserPane } from "./browser-pane.jsx";
 import { RulesModal, ReviewerSettingsForm } from "./rules-modal.jsx";
 import { SkillsModal } from "./skills-modal.jsx";
+import { ReportsModal } from "./reports-modal.jsx";
 import { UsageGlance } from "./usage-glance.jsx";
 import { ClaudeResets } from "./claude-resets.jsx";
 import { ClaudeSignIn } from "./claude-sign-in.jsx";
@@ -1553,6 +1554,13 @@ function App() {
               {state.skills?.length ? state.skills.length : ""}
             </span>
           </button>
+          <button className="sidebar-action" onClick={() => setModal("reports")}>
+            <Icon name="activity" />
+            <span>Failure reports</span>
+            <span className="connection-count">
+              {state.failureReports?.due ? "Due" : ""}
+            </span>
+          </button>
           {!online && (
             <div className="host-status">
               <span className="status-dot offline" />
@@ -2262,6 +2270,16 @@ function App() {
         <SkillsModal
           skills={state.skills ?? []}
           onSaved={refresh}
+          onClose={() => setModal(null)}
+        />
+      )}
+      {modal === "reports" && (
+        <ReportsModal
+          onOpenChat={async (id) => {
+            await openChat(id);
+            setModal(null);
+          }}
+          onChanged={refresh}
           onClose={() => setModal(null)}
         />
       )}

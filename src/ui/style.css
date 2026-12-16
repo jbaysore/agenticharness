@@ -4611,3 +4611,45 @@ button:has(> .tab-dot) {
     transition: none !important;
   }
 }
+.report-totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+.report-totals li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.report-totals strong {
+  font-size: 18px;
+  color: var(--text);
+}
+.report-examples,
+.report-signatures {
+  display: grid;
+  gap: 6px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+.report-examples li {
+  min-width: 0;
+}
+.report-examples .text-button {
+  margin-right: 8px;
+}
+.report-excerpt {
+  margin: 2px 0 0;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}

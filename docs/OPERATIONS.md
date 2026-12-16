@@ -331,6 +331,35 @@ A name can be 60 characters and the instructions 8,000. You can keep 40 skills.
 A long skill is sent in full every time you invoke it, so it spends included
 usage each time.
 
+## Failure reports
+
+**Failure reports** in the sidebar finds where agents went wrong across all
+projects. **Prepare the first report** (later, **Prepare the next report**)
+has the host read history on a background thread, with no model calls. It
+collects denials (auto-review, Goal mode and your declines), failed commands and
+checks, the same failing command run twice in one turn, land_changes runs that
+did not land, stops, messages that read like you correcting the agent, failed or
+interrupted turns, and Goals that paused more than once. Each moment gets a
+signature, such as `npm test` failing or a land blocked by conflicts, and the
+preview shows the counts.
+
+Usage limits and billing stops are counted on their own and never sent to a
+model. A correction is found by keywords, so treat those as possible
+corrections. A search that exits 1 found nothing, so it does not count as a
+failure.
+
+The preview also shows how many tokens the grouping pass would read, with a cap
+of about 90,000; the least frequent signatures are left out first. **Run the
+grouping** sends that material once to the first available worker set in Agent
+rules (delegation does not need to be on). The worker groups the signatures
+into causes and proposes a fix for each. Counts and example chat links come
+from the history, not from the model. A report changes nothing by itself.
+
+The first report covers all history. Each later one covers what came after the
+last finished report. The sidebar shows **Due** 30 days after the last one.
+Reports run only when you start them. If the worker is out of usage, the
+preview stays and can be run again.
+
 ## Agent rules
 
 **Agent rules** in the sidebar holds standing rules that every agent receives at

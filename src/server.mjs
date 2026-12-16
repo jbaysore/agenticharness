@@ -517,6 +517,7 @@ export async function createHarness({
             rules: describeRules(readRules(store), controller.providers),
             delegation: delegationStats(store),
             skills: listSkills(store),
+            failureReports: controller.failureReports.summary(),
             selfRestart: selfRestart?.status() ?? null,
             selfRestartUnavailable,
           });
@@ -536,6 +537,21 @@ export async function createHarness({
               : saveRules(store, input, controller.providers);
           controller.event(null, null, "rules", {});
           return json(res, 200, describeRules(rules, controller.providers));
+        }
+        if (path === "/api/failure-reports") {
+          if (method === "GET") return json(res, 200, controller.failureReports.list());
+          if (method === "POST") return json(res, 202, controller.failureReports.start());
+        }
+        const reportMatch = path.match(/^\/api\/failure-reports\/([^/]+)(\/run)?$/);
+        if (reportMatch) {
+          if (method === "GET" && !reportMatch[2]) {
+            const report = controller.failureReports.row(reportMatch[1]);
+            return report
+              ? json(res, 200, report)
+              : json(res, 404, { error: "Report not found" });
+          }
+          if (method === "POST" && reportMatch[2])
+            return json(res, 202, controller.failureReports.run(reportMatch[1]));
         }
         if (path === "/api/skills" && method === "POST") {
           const skill = createSkill(store, await readJson(req));

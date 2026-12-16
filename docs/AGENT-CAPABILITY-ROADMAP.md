@@ -19,7 +19,7 @@ not a specification.
 
 | #   | Item                                          | Status  | Depends on                   |
 | --- | --------------------------------------------- | ------- | ---------------------------- |
-| 1   | Transcript mining report                      | Planned | none                         |
+| 1   | Transcript mining report                      | Done    | none                         |
 | 2   | Skill-writer skill                            | Done    | none                         |
 | 3   | Gardening skills (docs, code, Memory Web)     | Planned | 2 helps; 6 runs them unasked |
 | 4   | `consult` tool: ask the other provider        | Planned | 1 helps tune it              |
@@ -38,6 +38,17 @@ lethal-trifecta and credential scoping (not needed now).
 
 ## Completed
 
+### 1. Transcript mining report
+
+**Failure reports** in the sidebar (see docs/OPERATIONS.md). The host mines
+history with no model calls for denials, failed and repeated commands, failed
+lands, stops, likely corrections, failed or interrupted turns and Goals paused
+more than once, then one pass on the delegation worker (at most about 90k
+tokens, shown first) groups them into causes with a proposed fix. The first
+report covers all history, later ones what came after the last; due every 30
+days, run by hand until item 6. The first host pass found about 2,800 moments
+in 777 signatures.
+
 ### 2. Skill-writer skill
 
 Paste [skill-writer](../skills/skill-writer/skill-text.txt) into the Skills
@@ -47,30 +58,6 @@ with one simulated subagent scenario by default. It reviews locally when
 delegation is unavailable and revises failures without an automatic retest.
 
 ## Planned
-
-### 1. Transcript mining report
-
-Why: agents rarely make visible mistakes, so failures that matter are hidden in
-history: denied commands, retried tools, user corrections, stops, failed checks,
-reopened Goals. Hamel Husain's error analysis method: read traces, write open
-notes, cluster them into a failure taxonomy, then fix the biggest groups.
-
-Brief:
-
-> Scope an on-demand transcript mining report for Harness. Read
-> docs/AGENT-CAPABILITY-ROADMAP.md ("How each item starts" and item 1) first;
-> plan with the owner before implementing. Starting idea: the host (no model
-> calls) pulls candidate failure moments from the history database: permission
-> denials, failed or repeated tool calls, failed checks and land_changes runs,
-> user messages that correct or stop the agent, interrupted runs, Goals resumed
-> more than once, reusing the event_kinds index and src/core/reliability.mjs
-> evidence where possible. Then one bounded agent pass (a cheap worker, using
-> the existing delegation worker settings) groups the excerpts into a failure
-> taxonomy with counts, example links (harness://conversation/...) and a
-> proposed fix for each group. The report changes nothing automatically, and its
-> token budget is shown before the model pass runs. Settle with the owner: what
-> counts as a failure, how often to run it, where the report lives, and the
-> budget.
 
 ### 3. Gardening skills
 

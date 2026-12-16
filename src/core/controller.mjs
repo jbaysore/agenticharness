@@ -67,6 +67,7 @@ import { COMMAND_SHELL, runCommand } from "./commands.mjs";
 import { commandInstructions } from "./command-shells.mjs";
 import { executeCommand, prepareWatchedCommand } from "./command-tool.mjs";
 import { Reliability } from "./reliability-service.mjs";
+import { FailureReports } from "./failure-reports.mjs";
 import { browserGateway, browserTitle } from "./browser.mjs";
 import {
   attachToAnswers,
@@ -211,6 +212,7 @@ export class Controller extends EventEmitter {
     store.recover();
     this.watchers = new Watchers(this, watcherOptions);
     this.reliability = new Reliability(this);
+    this.failureReports = new FailureReports(this);
   }
   event(chatId, runId, type, payload) {
     const e = this.store.appendEvent(chatId, runId, type, payload);
