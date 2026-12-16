@@ -164,6 +164,12 @@ export function definition(input, store, now, lastReport) {
     if (!job.model) throw Error("Select a model");
     job.access = choice(v.access, ["investigate", "prepare", "apply"]);
     job.goal = v.goal === true;
+    job.delegate =
+      v.delegate === true &&
+      job.access === "apply" &&
+      !!job.root &&
+      !job.prompt.includes("/garden-");
+    job.followUp = v.followUp === true && job.access === "apply" && !!job.root;
     job.timeout = number(v.timeout ?? 30, 1, 240);
     if (job.goal && !job.root)
       throw Error("Choose a project for a scheduled Goal");

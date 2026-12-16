@@ -180,3 +180,182 @@ test("empty report advances due date without a model", async (t) => {
   assert.equal(c.failureReports.summary().due, false);
   assert.equal(j.next, Date.parse(j.lastReport) + 30 * day);
 });
+
+test("a due report keeps its preview through a limit and groups once on reset", async (t) => {
+  const { a, c, store, save } = fixture(t);
+  const chat = store.createConversation({ projectId: store.projects()[0].id });
+  const r = store.createRun({
+    conversationId: chat.id,
+    actionId: "prior",
+    text: "Task",
+    provider: "codex",
+    model: "fixture",
+  });
+  store.appendEvent(chat.id, r.id, "work", {
+    kind: "permission-review",
+    decision: "deny",
+    item: {
+      title: "Auto-review declined Codex action",
+      description: "Unrelated changes",
+    },
+  });
+  store.setRun(r.id, "completed");
+  store.setting("agent-rules", {
+    delegate: {
+      enabled: false,
+      workers: [{ provider: "codex", model: "fixture", effort: null }],
+    },
+  });
+  let calls = 0;
+  c.providers[0].blockReason = "Quota";
+  c.workers.codex = async () => {
+    calls++;
+    return {
+      text: JSON.stringify({
+        groups: [
+          {
+            name: "Denial",
+            description: "Permission denied",
+            signatures: ["S1"],
+            fix: "Review the rules",
+          },
+        ],
+      }),
+      usage: { input: 100, output: 50 },
+    };
+  };
+  const j = save({ kind: "report" });
+  await a.tick();
+  await a.tick();
+  assert.ok(j.preview);
+  assert.equal(calls, 0);
+  const preview = j.preview;
+  delete c.providers[0].blockReason;
+  await a.tick();
+  await c.failureReports.active;
+  await a.tick();
+  assert.equal(calls, 1);
+  assert.equal(a.data.history[0].reportId, preview);
+  assert.equal(a.data.history[0].tokens, 150);
+  assert.equal(c.failureReports.row(preview).status, "done");
+  assert.equal(a.counts().daily, 1);
+});
+test("concurrent ticks and owner requests don't duplicate an assignment", async (t) => {
+  const { a, c, save, advance, settle } = fixture(t);
+  const j = save(),
+    next = save({ name: "Second" });
+  let release;
+  c.runners.codex = () =>
+    new Promise((resolve) => {
+      release = () => resolve({ status: "completed" });
+    });
+  advance(day);
+  await Promise.all([a.tick(), a.tick()]);
+  assert.equal(a.active.size, 1);
+  assert.equal(a.counts().daily, 1);
+  assert.ok(next.wait);
+  assert.throws(() => a.change({ action: "run", id: j.id }), /running/);
+  assert.throws(
+    () =>
+      c.switchModel(j.running.chatId, { provider: "codex", model: "fixture" }),
+    /scheduled run/,
+  );
+  while (!release) await new Promise((resolve) => setImmediate(resolve));
+  release();
+  await settle();
+  c.runners.codex = async () => ({ status: "completed" });
+  await a.tick();
+  await settle();
+  assert.equal(a.counts().daily, 2);
+  assert.equal(a.data.history.length, 2);
+});
+test("scheduled preparation does not fall back to a shared folder", async (t) => {
+  const { a, store, save, advance, settle, seen } = fixture(t);
+  const project = store.addProject("Repo", process.cwd() + "/test");
+  a.chatProject = async () => project;
+  const j = save({ access: "prepare", projectId: project.id });
+  advance(day);
+  await a.tick();
+  await settle();
+  assert.equal(seen.length, 0);
+  assert.equal(j.enabled, false);
+  assert.match(a.data.history[0].detail, /isolated worktree/);
+});
+test("new activity excludes automation prompts and renaming preserves the last input", async (t) => {
+  const { a, store, save, advance, settle, seen } = fixture(t);
+  const j = save({ condition: "activity", frequency: "heartbeat" });
+  const chat = store.createConversation({ projectId: store.projects()[0].id });
+  store.addMessage({
+    conversationId: chat.id,
+    role: "user",
+    content: "Real request",
+  });
+  await a.tick();
+  await settle();
+  assert.equal(seen.length, 1);
+  a.change({ action: "save", id: j.id, input: { ...j, name: "Updated" } });
+  advance(day);
+  await a.tick();
+  await settle();
+  assert.equal(seen.length, 1);
+  store.addMessage({
+    conversationId: chat.id,
+    role: "user",
+    content: "Changed",
+  });
+  await a.tick();
+  await settle();
+  assert.equal(seen.length, 2);
+});
+
+test("a confirmed timer can resume once after restart, within automatic start limits", async (t) => {
+  const { a, c, store, save, advance, settle, create } = fixture(t);
+  const project = store.addProject("Repo", process.cwd() + "/test");
+  a.chatProject = async () => project;
+  c.chatFolder = async () => ({
+    ...project,
+    worktree: { path: project.path, branch: "test", base: "main" },
+  });
+  const j = save({ access: "apply", projectId: project.id, followUp: true });
+  let calls = 0,
+    second;
+  c.runners.codex = async (ctx) => {
+    calls++;
+    if (calls === 2) {
+      second = await ctx.history("pause_until", {
+        delaySeconds: 30,
+        checkpoint: "again",
+      });
+      return { status: "completed" };
+    }
+    const paused = await ctx.history("pause_until", {
+      delaySeconds: 60,
+      checkpoint: "inspect",
+    });
+    assert.equal(paused.parked, true);
+    await new Promise((resolve) =>
+      ctx.signal.addEventListener("abort", resolve, { once: true }),
+    );
+    ctx.watchParked();
+    return { status: "cancelled" };
+  };
+  advance(day);
+  await a.tick();
+  await settle();
+  assert.ok(j.running?.parked, JSON.stringify(a.data.history));
+  const b = create();
+  b.change({ action: "limits", input: { ...b.data.limits, daily: 1 } });
+  const w = store.watchStore.get(j.running.parked);
+  c.watchers.now = () => w.expiresAt + 1;
+  await c.watchers.tick();
+  await settle();
+  assert.equal(calls, 1);
+  assert.match(b.data.jobs[0].wait, /limit/);
+  b.change({ action: "limits", input: { ...b.data.limits, daily: 2 } });
+  await c.watchers.tick();
+  await settle();
+  assert.equal(calls, 2);
+  assert.match(second.error, /permissions/);
+  assert.equal(b.counts().daily, 2);
+  assert.equal(b.data.history[0].status, "completed");
+});

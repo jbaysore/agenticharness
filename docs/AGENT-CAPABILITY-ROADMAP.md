@@ -21,10 +21,10 @@ not a specification.
 | --- | --------------------------------------------- | ------- | ---------------------------- |
 | 1   | Transcript mining report                      | Done    | none                         |
 | 2   | Skill-writer skill                            | Done    | none                         |
-| 3   | Gardening skills (docs, code, Memory Web)     | Done    | 6 adds scheduling            |
+| 3   | Gardening skills (docs, code, Memory Web)     | Done    | 6 supports schedules         |
 | 4   | `consult` tool: ask the other provider        | Done    | 1 helps tune it              |
 | 5   | Project invariant checks with fix-it messages | Done    | 1 helps find them            |
-| 6   | Heartbeat and recurring schedules             | Planned | none                         |
+| 6   | Heartbeat and recurring schedules             | Done    | none                         |
 | 7   | Fixed context cost audit                      | Explore | none                         |
 | 8   | Land-conflict helper                          | Explore | 1 can count conflicts first  |
 
@@ -46,7 +46,7 @@ lands, stops, likely corrections, failed or interrupted turns and Goals paused
 more than once, then one pass on the delegation worker (at most about 90k
 tokens, shown first) groups them into causes with a proposed fix. The first
 report covers all history, later ones what came after the last; due every 30
-days, run by hand until item 6. A host pass over all history on 2026-12-16
+days, run manually or through Automations. A host pass over all history on 2026-12-16
 found about 2,800 moments in about 760 signatures. Messages Harness sends on
 the owner's behalf (Goal resumes, usage continuations) are not counted as
 corrections. After the first report, failed command batches are named after
@@ -83,7 +83,7 @@ the slash. Run a command alone or add a focus, such as `/garden-docs setup`.
   its tools. Up to 5 notes may change, counting both sides of a supersession.
 
 Each run considers at most 20 candidates without delegation, reports checks
-and deferred leads, and can finish without edits. Runs are manual until item 6.
+and deferred leads, and can finish without edits. Automations offers all three as opt-in templates.
 
 ### 4. `consult` tool: ask the other provider
 
@@ -106,31 +106,18 @@ calls for bare PIDs or incomplete records. Failures identify the call,
 explain the risk and suggest a fix. A one-call exemption requires a reason.
 See [Project invariant checks](INVARIANTS.md) for coverage and examples.
 
-## Planned
-
 ### 6. Heartbeat and recurring schedules
 
-Why: OpenClaw's heartbeat.md is a standing-orders file ("check X", "remind me
-about Y on Fridays"). A timer hands it to an agent every 30 minutes; the agent
-decides whether anything needs doing and stays quiet when nothing does. It makes
-the agent act without being asked. Separately, cron-style schedules run named
-jobs at set times. Harness has only one-shot timers (`pause_until`) and watches.
-This item also lets the gardening skills (item 3) and the monthly failure
-report (item 1) run without the owner remembering them.
+**Automations** in the sidebar manages global and per-project instructions,
+recurring schedules and reminders. The host checks conditions every five
+minutes by default. Unchanged inputs and reminders use no inference. Optional
+daily review runs only after new activity. Each agent assignment opens a fresh
+Codex or Claude chat. The default limits are three automatic starts per rolling
+day and ten per rolling week. Jobs are opt-in, including gardening and the
+30-day failure report. Existing pings signal results and problems.
 
-Brief:
-
-> Scope a heartbeat and recurring schedules for Harness. Read
-> docs/AGENT-CAPABILITY-ROADMAP.md ("How each item starts" and item 6) and the
-> Memory Web notes on host watches, pause_until and Claude's one-hour prompt
-> cache first; plan with the owner before implementing. Questions to settle:
-> what the owner wants in their standing orders (per project or global), how
-> often a heartbeat should tick and what each tick may cost, whether a tick
-> starts a fresh chat or resumes one, what the host can check without any model
-> call so a model wakes only when something changed, how results reach the owner
-> (existing pings are preferred over digests), and how cron-style jobs such as
-> gardening and the failure report (due every 30 days) are defined and shown. Estimate weekly usage for the owner's likely
-> setup before recommending a design.
+See [Automations](OPERATIONS.md#automations) for permissions, recovery,
+usage and examples. Timers and watches still belong to individual requests.
 
 ## Explore
 

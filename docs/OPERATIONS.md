@@ -361,8 +361,90 @@ from the history, not from the model. A report changes nothing by itself.
 
 The first report covers all history. Each later one covers what came after the
 last finished report. The sidebar shows **Due** 30 days after the last one.
-Reports run only when you start them. If the worker is out of usage, the
-preview stays and can be run again.
+Run manually or enable the **Failure report** automation. If the worker is
+out of usage, the preview stays and can be run again.
+
+## Automations
+
+Open **Automations** in the sidebar. Choose **New automation** or a template.
+You can also ask an agent to draft an automation in chat, then select
+**Review automation**. Check the scope, instructions, model and permission
+before choosing **Approve and enable**. Nothing is enabled by installing
+Harness or by an agent returning a draft.
+
+- **Heartbeat** checks standing instructions for new activity every five
+  minutes by default. Set a minimum interval between successful runs. The
+  first check considers existing inputs. Each later check compares against
+  the last successful run. An unchanged check costs no model usage.
+- **Schedules** run daily, weekly, monthly or every N minutes. Calendar times
+  use the chosen IANA time zone, such as America/Chicago. A missing day of
+  the month is skipped, a repeated local time runs once and a missing time
+  runs at the first valid minute after the clock change. Add a condition
+  to skip quiet periods or choose **Every time** for unconditional work.
+- **Ping only** delivers the reminder without an agent. Conditions include
+  new user messages, new commits (optionally under a repository path),
+  file modification time or size, new automation failures, completed
+  GitHub CI or PR watches and changes in Memory Web's daily maintenance
+  findings. Git checks use the local checkout. File checks stay inside it.
+- **Daily review** is an optional agent review after user activity. Use
+  a global scope for a directoryless chat, or choose a specific project.
+  To cover several repositories, create one job per project.
+- For **Documentation gardening** and **Code gardening**, select a project
+  and install the corresponding skill in Skills. Both check weekly for new
+  commits. **Memory gardening** checks the shared issue list with a seven-day
+  cooldown. A template starts in Investigate. Select Apply to authorize
+  repairs and normal delivery. The current saved skill is used each run.
+- **Failure report** follows the existing 30-day due date, including manual
+  reports. The host mines history locally. An empty period finishes without
+  inference. Otherwise the schedule authorizes one grouping pass on the
+  first available configured Codex or Claude worker. Review its potential
+  size (about 90,000 input tokens) before enabling.
+
+**Permissions and usage.** Each scheduled assignment starts a fresh chat.
+Investigate uses read-only Ask mode. Prepare uses a Codex project worktree
+with sandbox escalation and host delivery disabled. Apply allows verified
+edits and delivery under normal auto-review, including commits and pushes.
+Global Memory Web repair uses Memory Web tools and its own synchronization.
+Scheduled project edits require an isolated Git worktree. Goal is opt-in for
+Apply on a project. It can make many requests within one assignment. Scheduled
+turns cannot ask Harness to consult, take over the computer or change their
+own schedule. Apply is intended for trusted projects and instructions,
+since it can run project commands.
+
+Project jobs with Apply can opt into one automatic timer or CI follow-up.
+It resumes the same chat after confirmed suspension, counts as another
+start and checks limits again. No progress reviews or further wakes are
+allowed. The timeout applies to each active turn. A long wait can require
+Claude to rewrite context after its one-hour prompt cache expires. An
+owner can also allow the configured delegation workers for non-gardening
+Apply jobs. Those workers consume additional subscription usage. Both
+options default to off.
+
+**Limits** controls the heartbeat, automatic starts (three per rolling day,
+ten per rolling week by default), host-local working hours and a remaining
+usage reserve. A positive reserve waits for reported usage windows. Start
+limits count agent assignments, timer or CI follow-ups and grouping passes.
+Individual model requests, worker calls and permission reviews can all add
+usage within a start. Recent runs show provider token
+totals when available. No paid route or API key is used. **Pause AI** stops
+new AI starts. Host checks and reminders continue. Use **Stop** to cancel
+an active assignment. An unavailable subscription leaves work pending.
+
+**Recovery and results.** The host must be running. Closing the browser is
+fine. After sleep or restart overdue jobs catch up once, unless configured
+to skip. One automatic assignment starts at a time, yielding to interactive
+work on the project or provider. A pending owner approval frees the slot.
+Interrupted or failed AI work pauses for review. Host errors retry after
+30 minutes and pause after three failures. A moved or missing project pauses
+its jobs. Review the chat before resuming or skipping an occurrence.
+
+Use **Run now** to bypass the time and change condition while keeping usage
+limits. Edit, pause, resume, skip or delete schedules independently of their
+chats. **Recent runs** keeps the latest 200 results and links to chats and
+reports. Scheduled chats are grouped under each project. Results and problems
+use the existing browser chime and an unread count. A closed client cannot
+play a sound. Choose **Mark read** when caught up. Quiet checks and agent
+replies ending on a separate NO_CHANGE line stay silent.
 
 ## Agent rules
 

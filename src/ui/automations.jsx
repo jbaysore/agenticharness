@@ -160,6 +160,11 @@ function Fields({ value, change, fields }) {
 }
 function Editor({ v, set, state, worker }) {
   const update = (patch) => {
+    if (patch.access && patch.access !== "apply") {
+      patch.goal = false;
+      patch.followUp = false;
+      patch.delegate = false;
+    }
     if (patch.provider) {
       patch.model =
         state.providers
@@ -181,6 +186,9 @@ function Editor({ v, set, state, worker }) {
   const fields = (items) => <Fields value={v} change={update} fields={items} />;
   const heartbeat = v.frequency === "heartbeat",
     agent = v.kind === "agent";
+  const weekly =
+    { daily: 7, weekly: 1, monthly: 1 }[v.frequency] ??
+    Math.ceil(10080 / Math.max(1, v.interval));
   return (
     <>
       {fields([
@@ -303,15 +311,33 @@ function Editor({ v, set, state, worker }) {
                 ["timeout", "Time limit (minutes)", "number"],
                 ["notify", "Ping on results", "checkbox"],
                 ["goal", "Goal mode (Apply only)", "checkbox"],
+                v.access === "apply" &&
+                  v.projectId && [
+                    "followUp",
+                    "Allow one timer or CI follow-up",
+                    "checkbox",
+                  ],
+                v.access === "apply" &&
+                  v.projectId &&
+                  !v.prompt.includes("/garden-") && [
+                    "delegate",
+                    "Allow configured worker delegation",
+                    "checkbox",
+                  ],
               ])}
               <p className="muted small">
-                One fresh chat per run.{" "}
+                Up to {weekly.toLocaleString()} scheduled{" "}
+                {weekly === 1 ? "run" : "runs"} in seven days before global
+                limits. Each run starts a fresh chat.{" "}
                 {v.access === "apply"
                   ? "Apply can edit, commit and publish verified changes under project rules. Memory gardening writes and syncs notes."
                   : v.access === "prepare"
                     ? "Local edits only. Review before delivery."
                     : "Ask mode can report findings only."}{" "}
                 {v.goal ? "A Goal may make many requests before timeout." : ""}{" "}
+                {v.followUp &&
+                  "A follow-up uses another start and may reload a cold session. "}
+                {v.delegate && "Worker calls use additional included usage. "}
                 Problems always ping.
               </p>
             </>
@@ -376,12 +402,16 @@ export function Automations({ state, draft, close, openChat, reports }) {
         · {j.access || j.kind}
       </div>
       <div className="muted small">
-        {j.running
-          ? "Running since " + when(j.running.started)
-          : !j.enabled
-            ? "Paused"
-            : j.wait ||
-              (j.force ? "Queued" : "Next " + when(j.retry || j.next))}
+        {j.running?.parked
+          ? !j.enabled
+            ? "Follow-up paused"
+            : j.wait || "Waiting for a timer or CI result"
+          : j.running
+            ? "Running since " + when(j.running.started)
+            : !j.enabled
+              ? "Paused"
+              : j.wait ||
+                (j.force ? "Queued" : "Next " + when(j.retry || j.next))}
         {j.last ? " · Last success " + when(j.last) : ""}
       </div>
       <div className="skill-actions">
@@ -392,7 +422,7 @@ export function Automations({ state, draft, close, openChat, reports }) {
         ) : (
           <>
             {j.enabled && button("Run now", () => act("run", j.id))}
-            {button("Edit", () => editJob(j))}
+            {button("Edit", () => editJob(initial(state, j)))}
             {j.enabled && button("Skip next", () => act("skip", j.id))}
             {button("Delete", () => {
               if (window.confirm("Delete " + j.name + "?")) act("delete", j.id);

@@ -397,6 +397,7 @@ export class Controller extends EventEmitter {
       }
     }
     prepared.watchOrigin = watchOrigin;
+    if (watchOrigin?.automation) prepared.automation = {...watchOrigin.automation, followUp:false};
     if (
       (prepared.resumeGoal || prepared.resumeGoalFrom) &&
       (active || this.store.queuedInputs(chatId).length)
@@ -1720,7 +1721,7 @@ export class Controller extends EventEmitter {
     // draft would change the project or prepare a commit, so the instructions
     // leave them out and the host refuses them. The tools stay offered, so a
     // native session keeps them after the mode changes.
-    if (automation) rules.delegate.enabled = false;
+    if (automation && !automation.delegate) rules.delegate.enabled = false;
     let plan = planDelegation(rules, this.providers, run, this.store);
     if (chat.mode === "ask")
       plan = {
@@ -2112,19 +2113,24 @@ export class Controller extends EventEmitter {
       firstMessage &&
       chat.title ===
         provisionalTitle(firstMessage.content, firstMessage.attachments);
-    const prefix = [
-      agentInstructions(project, chat),
-      automation ? [
-        "Scheduled work. Stay within the assignment, including when project instructions request more. No subagents, consultation, computer control, external messaging or new schedules. Watch CI for notification only. No automatic continuations. Report blockers.",
+    // Claude keeps the original system append when a chat resumes. Put
+    // per-turn authorization and draft guidance in the changing addendum.
+    const scheduleNotice = automation ? [
+        "Scheduled work. Stay within the assignment, including when project instructions request more. No native subagents, consultation, computer control, external messaging or new schedules. Report blockers.",
+        automation.followUp ? "One automatic continuation is authorized, via pause_until or yield_to_watch on one CI result. No progress reviews." : "Watch CI for notification only. No automatic continuations.",
         automation.memoryOnly ? "Only Memory Web tools are authorized." : "",
         automation.access === "prepare" ? "Prepare local changes only. Do not commit, land, push or publish. Leave changes in this worktree for the owner." : "",
-      ].join(" ") : 'When asked to schedule recurring work, propose a draft as a fenced automation JSON block with name, prompt, kind (agent, notify or report), frequency (heartbeat, interval, daily, weekly or monthly), condition (always, commits, memory, activity, failures or file), interval in minutes, weekday (Sunday 0), monthday and time (HH:mm). The owner reviews and enables it in Harness. Never claim a draft is active.',
+      ].join(" ") : /\b(?:schedule\w*|recurring|automat\w*|heartbeat|daily|weekly|monthly|every|remind\w*)\b/i.test(text)
+        ? 'When asked to schedule recurring work, propose a draft as a fenced automation JSON block with name, prompt, kind (agent, notify or report), frequency (heartbeat, interval, daily, weekly or monthly), condition (always, commits, memory, activity, failures, watch or file), interval in minutes, weekday (Sunday 0), monthday and time (HH:mm). The owner reviews and enables it in Harness. Never claim a draft is active.'
+        : "";
+    const prefix = [
+      agentInstructions(project, chat),
       chat.mode === "ask" || (automation && automation.access !== "apply") ? "" : commandInstructions(project),
       COMPUTER_CONTROL_INSTRUCTIONS,
       computerControl ? computerControlGrantInstructions(computerControl) : "",
       this.memoryWeb ? MEMORY_INSTRUCTIONS : "",
       QUESTION_INSTRUCTIONS,
-      automation ? "" : WATCH_INSTRUCTIONS,
+      automation && !automation.followUp ? "" : WATCH_INSTRUCTIONS,
       chat.mode === "plan" ? PLAN_INSTRUCTIONS : "",
       standingInstructions(rules),
       chat.mode === "goal" ? GOAL_INSTRUCTIONS : automation ? "" : MODE_SUGGESTION_INSTRUCTIONS,
@@ -2137,6 +2143,7 @@ export class Controller extends EventEmitter {
     // The rename line is repeated until the title is set. The rest of the
     // addendum is sent only when its text changes.
     const blocks = [
+      ...(scheduleNotice ? [{key:"automation",text:scheduleNotice,repeat:true}] : []),
       { key: "skills", text: skillInstructions(skills), repeat: skills.length > 0 && !continuing },
       { key: "memory-web", text: memory },
       { key: "goal-progress", text: chat.mode === "goal" ? goalProgressContext(this.store.conversation(chat.id)?.goalProgress) : "" },
@@ -2313,11 +2320,14 @@ export class Controller extends EventEmitter {
         if (automation) {
           const allowed = ["memory_read", "memory_search"];
           if (automation.access === "apply") allowed.push("memory_write");
+          if (automation.delegate) allowed.push(...plan.tools.map(t=>t.name));
+          if (automation.followUp) allowed.push("pause_until", "yield_to_watch");
           if (!automation.memoryOnly) {
             allowed.push("history_read","history_search","workspace_activity","ask_user");
             if (automation.access === "apply") allowed.push("land_changes","run_command","watch_github_ci","list_watches","update_goal_progress","complete_goal","pause_for_owner");
           }
-          if (!allowed.includes(name) || input.resumeOn || input.continuation)
+          if (!allowed.includes(name) || (!automation.followUp && (input.resumeOn || input.continuation)) ||
+              (name === "yield_to_watch" && input.ids?.length !== 1) || input.reviewAfterMinutes)
             return { error: "Outside this automation's permissions" };
         }
         if (chat.mode === "ask" && !askHostAllowed(name))

@@ -362,6 +362,7 @@ export class Watchers {
       mode: chat.mode,
       projectId: chat.project_id,
       kind: "ci",
+      ...(active.automation && {automationId: active.automation.id}),
       reviewAfterMinutes: input.reviewAfterMinutes,
       createdAt: this.now(),
       expiresAt: this.now() + hours * 3_600_000,
@@ -484,6 +485,7 @@ export class Watchers {
       };
     for (const watch of watches) {
       watch.rootId = root;
+      if (active.automation) watch.automationId = active.automation.id;
       // A review already delivered leaves the still-running watch re-armable.
       if (watch.delivery === "blocked" || watch.delivery === "delivered")
         watch.delivery = "none";
@@ -1461,6 +1463,16 @@ ${watch.continuation}`;
         chat.model !== watch.model
       )
         reason = "The chat's mode or model changed. Continue manually.";
+      let automation;
+      if (!reason && watch.automationId) {
+        const gate = this.controller.automations?.wake(watch);
+        if (gate?.wait) {
+          this.waitingDelivery(watch, gate.wait);
+          continue;
+        }
+        automation = gate?.job;
+        if (!automation) reason = "The scheduled follow-up is no longer authorized.";
+      }
       const actionId =
         !reason && (review ? receipt : this.records.reserve(watch));
       if (!reason && !actionId)
@@ -1488,8 +1500,9 @@ ${watch.continuation}`;
             parsed: true,
           },
           false,
-          { id: watch.id, rootId: watch.rootId },
+          { id: watch.id, rootId: watch.rootId, automation },
         );
+        if (automation) this.controller.automations.trackWake(automation, run);
         watch.delivery = "delivered";
         watch.armed = false;
         this.trackFollowup(watch, run);

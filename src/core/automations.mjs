@@ -14,6 +14,9 @@ import { listSkills } from "./skills.mjs";
 import { usageWindows } from "../ui/status.mjs";
 
 const key = "automations-v1";
+// Keep the occurrence, its input fingerprint and admission receipt in the
+// same SQLite write. Only one host owns the workspace. Async checks must
+// revalidate the job object after awaiting I/O, since an edit replaces it.
 const hash = (data) =>
   createHash("sha256").update(JSON.stringify(data)).digest("hex");
 const message = (e) => String(e.message ?? e).slice(0, 500);
@@ -32,7 +35,7 @@ export class Automations {
     };
     this.active = new Map();
     for (const job of this.data.jobs)
-      if (job.running) {
+      if (job.running && !job.running.parked) {
         this.finish(
           job,
           "interrupted",
@@ -204,8 +207,9 @@ export class Automations {
       const now = this.now(),
         delay = this.data.limits.heartbeat * minute;
       const dates = this.data.jobs
-        .filter((j) => j.enabled && !j.running && !j.wait && j.next > now)
-        .map((j) => j.next - now);
+        .filter((j) => j.enabled && !j.running && !j.wait)
+        .map((j) => Math.max(j.retry ?? 0, j.next) - now)
+        .filter((delta) => delta > 0);
       this.schedule(this.again ? 0 : Math.min(delay, ...dates));
       this.again = false;
     });
@@ -289,6 +293,18 @@ export class Automations {
     if (!d.jobs.length) return;
     d.checked = now;
     for (const j of [...d.jobs].sort((a, b) => a.next - b.next)) {
+      if (!d.jobs.includes(j)) continue;
+      if (j.running?.parked) {
+        const watch = this.store.watchStore.get(j.running.parked);
+        if (!watch?.armed)
+          this.finish(
+            j,
+            "interrupted",
+            "Scheduled follow-up was revoked or stopped.",
+          );
+        else if (watch.delivery === "pending") this.c.watchers.kick();
+        continue;
+      }
       if (
         !j.enabled ||
         j.running ||
@@ -312,10 +328,13 @@ export class Automations {
         if (
           j.root &&
           (this.store.project(j.projectId)?.path !== j.root ||
-            !(await stat(j.root)).isDirectory())
+            !(await stat(j.root).catch(() => null))?.isDirectory())
         ) {
+          if (!this.eligible(j)) continue;
+          this.begin(j, null);
           j.enabled = false;
-          throw Error("Project missing or moved");
+          this.finish(j, "failed", "Project missing or moved");
+          continue;
         }
         const token = await this.signal(j);
         if (!this.eligible(j)) continue;
@@ -389,7 +408,12 @@ export class Automations {
         if (j.kind === "report") this.group(j, token);
         else await this.launch(j, token);
       } catch (e) {
-        if (this.closed || !d.jobs.includes(j)) continue;
+        if (
+          this.closed ||
+          !d.jobs.includes(j) ||
+          (!j.running && !this.eligible(j))
+        )
+          continue;
         if (!j.running) this.begin(j, null);
         this.finish(j, "failed", message(e));
       }
@@ -406,7 +430,8 @@ export class Automations {
     );
   }
   block(j) {
-    if (this.c.selfRestart?.gated) return ["Harness is restarting"];
+    if (this.c.selfRestart?.gated || this.c.closing)
+      return ["Harness is restarting"];
     const l = this.data.limits,
       counts = this.counts(),
       hour = new Date(this.now()).getHours();
@@ -430,14 +455,13 @@ export class Automations {
     )
       return ["Waiting for included usage", true];
     for (const { run } of this.c.active.values()) {
-      if (this.store.run(run.id)?.status === "waiting" && !j.projectId)
+      const sameProject =
+        j.projectId &&
+        this.store.conversation(run.conversation_id)?.project_id ===
+          j.projectId;
+      if (!sameProject && this.store.run(run.id)?.status === "waiting")
         continue;
-      if (
-        run.provider === worker.provider ||
-        (j.projectId &&
-          this.store.conversation(run.conversation_id)?.project_id ===
-            j.projectId)
-      )
+      if (run.provider === worker.provider || sameProject)
         return ["Interactive work has priority"];
     }
     return null;
@@ -512,6 +536,11 @@ export class Automations {
   }
   stop(j, reason = "Stopped by owner") {
     j.running.stop = reason;
+    if (j.running.parked) {
+      this.c.watchers.invalidate(j.running.chatId, reason);
+      this.finish(j, "stopped", reason);
+      return;
+    }
     if (j.running.chatId) this.c.cancel(j.running.chatId);
     if (j.running.reportId) this.c.failureReports.cancelPass?.();
   }
@@ -615,6 +644,46 @@ export class Automations {
       memoryOnly: !j.root && j.condition === "memory",
     };
     const result = c.startTurn(prepared);
+    this.track(j, result);
+  }
+  // The watcher still owns the delivery receipt. Only this occurrence may
+  // resume, and only after the prior provider acknowledged suspension.
+  wake(watch) {
+    const j = this.data.jobs.find((x) => x.id === watch.automationId);
+    if (
+      !j?.running ||
+      !j.followUp ||
+      j.running.chatId !== watch.chatId ||
+      j.running.id !== watch.rootId ||
+      j.running.resumed ||
+      this.closed
+    )
+      return null;
+    if (!j.enabled || !j.running.parked)
+      return { wait: "Waiting for the scheduled assignment" };
+    if (
+      j.running.parked !== watch.id ||
+      this.store.project(j.projectId)?.path !== j.root
+    )
+      return null;
+    const blocked = this.block(j);
+    if (blocked) {
+      this.wait(j, ...blocked);
+      return { wait: blocked[0] };
+    }
+    return { job: j };
+  }
+  trackWake(j, result) {
+    delete j.running.parked;
+    delete j.wait;
+    j.running.resumed = true;
+    this.data.starts.push(this.now());
+    this.track(j, result);
+  }
+  track(j, result) {
+    const c = this.c,
+      run = j.running,
+      chat = { id: run.chatId };
     run.runId = result.id;
     const timer = setTimeout(() => {
       if (j.running === run) this.stop(j, "Automation timed out");
@@ -638,17 +707,43 @@ export class Automations {
         .get(r.id);
       if (usage) {
         const u = JSON.parse(usage.payload);
+        // Codex reports cumulative session totals. Claude's result describes
+        // this invocation, so retain the first turn across a parked wait.
         run.tokens =
-          u.tokenUsage?.total?.totalTokens ||
-          Object.values(u.modelUsage ?? {}).reduce(
-            (n, x) =>
-              n +
-              x.inputTokens +
-              x.outputTokens +
-              (x.cacheReadInputTokens || 0) +
-              (x.cacheCreationInputTokens || 0),
-            0,
+          u.tokenUsage?.total?.totalTokens ??
+          (run.tokens ?? 0) +
+            Object.values(u.modelUsage ?? {}).reduce(
+              (n, x) =>
+                n +
+                (x.inputTokens || 0) +
+                (x.outputTokens || 0) +
+                (x.cacheReadInputTokens || 0) +
+                (x.cacheCreationInputTokens || 0),
+              0,
+            );
+      }
+      const parked =
+        j.followUp &&
+        !run.resumed &&
+        !run.stop &&
+        r.status === "completed" &&
+        this.store.watchStore
+          .list(chat.id)
+          .find(
+            (w) =>
+              w.automationId === j.id &&
+              w.armed &&
+              w.parked &&
+              w.rootId === run.id,
           );
+      if (parked) {
+        clearTimeout(timer);
+        this.active.delete(j.id);
+        run.parked = parked.id;
+        this.save();
+        this.schedule(0);
+        c.watchers.kick();
+        return;
       }
       const incomplete =
         j.goal &&
