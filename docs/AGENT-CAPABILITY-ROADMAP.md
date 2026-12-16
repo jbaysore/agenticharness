@@ -20,7 +20,7 @@ not a specification.
 | #   | Item                                          | Status  | Depends on                   |
 | --- | --------------------------------------------- | ------- | ---------------------------- |
 | 1   | Transcript mining report                      | Planned | none                         |
-| 2   | Skill-writer skill                            | Planned | none                         |
+| 2   | Skill-writer skill                            | Done    | none                         |
 | 3   | Gardening skills (docs, code, Memory Web)     | Planned | 2 helps; 6 runs them unasked |
 | 4   | `consult` tool: ask the other provider        | Planned | 1 helps tune it              |
 | 5   | Project invariant checks with fix-it messages | Planned | 1 helps find them            |
@@ -35,6 +35,16 @@ autoresearch loops (Goal mode already covers this); read-only tests,
 test-change disclosure and Goal acceptance checks (not needed); per-worktree app
 plus observability stack (tabs and acceptance scripts cover it);
 lethal-trifecta and credential scoping (not needed now).
+
+## Completed
+
+### 2. Skill-writer skill
+
+Paste [skill-writer](../skills/skill-writer/skill-text.txt) into the Skills
+modal as `skill-writer`. Use `/skill-writer` to create or revise a Harness
+skill. It asks up to three questions only when needed and tests the draft
+with one simulated subagent scenario by default. It reviews locally when
+delegation is unavailable and revises failures without an automatic retest.
 
 ## Planned
 
@@ -61,27 +71,6 @@ Brief:
 > token budget is shown before the model pass runs. Settle with the owner: what
 > counts as a failure, how often to run it, where the report lives, and the
 > budget.
-
-### 2. Skill-writer skill
-
-Why: Jesse Vincent's Superpowers ships a skill for writing skills and tests new
-skills on subagents with realistic pressure (deadlines, sunk cost) instead of
-quiz questions, tightening wording after each failure. Armin Ronacher has his
-agent write, and later delete, its own skills.
-
-Brief:
-
-> Scope a Harness skill named skill-writer. Read
-> docs/AGENT-CAPABILITY-ROADMAP.md ("How each item starts" and item 2) and
-> skills/README.md first; plan with the owner before writing it. Starting idea:
-> it interviews the user briefly about the task the new skill covers, drafts
-> skill-text.txt (under 8,000 characters) and supporting files in
-> skills/<name>/, then tests the draft by giving a subagent a realistic scenario
-> that tempts it to skip the skill's rules and revises the wording where it
-> failed, at most three rounds to bound cost. It ends by telling the user to
-> paste skill-text.txt into the Skills modal. Settle with the owner: which
-> skills they expect to write with it, whether the subagent test is worth its
-> usage, and how much the interview should ask.
 
 ### 3. Gardening skills
 

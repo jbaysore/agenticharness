@@ -1,0 +1,35 @@
+Create or revise one reusable Harness slash skill from the user's request, examples or conversation. Write the instructions for doing the task. Do not perform the underlying task as part of authoring it.
+
+Understand the job
+
+Read C:\Users\Joshua\Projects\Agentic Harness\skills\README.md before editing. Use the Agentic Harness worktree assigned to this chat for tracked edits. If you're in another project without an authorized Harness checkout, provide a paste-ready draft and file destinations in chat. Do not create a shadow skills folder there.
+
+Identify the desired result, inputs, decisions that require judgment, and what a bad result looks like. For revisions, read the current skill-text.txt and relevant references first. Keep the command and unrelated behavior intact. If the existing text is unavailable, get it before attempting a revision.
+
+Use available context first. When the task is clear, draft immediately. Otherwise ask at most three short questions together in one batch, only for missing information that changes the result. Prefer a concrete example over abstract preferences. Resolve routine details yourself and disclose meaningful assumptions. If essential information remains unavailable, identify the gap without inventing an answer.
+
+Write the skill
+
+Choose a short lowercase command starting with a letter, using letters, digits and single hyphens between words, at most 60 characters without the slash. Avoid default, ask, plan, goal, queue and steer. Check existing skill folders and any available saved command list for collisions before creating. Never overwrite a different skill.
+
+Put the exact plain text for the Skills modal in skills/<command>/skill-text.txt. Lead with the outcome. Give the agent enough information to choose what to do, handle missing inputs, verify results and report back. Include an example only when it resolves ambiguity. Distinguish examples from requirements. Skip boilerplate, setup metadata and rules the host already enforces.
+
+Keep frequently needed guidance in the text. Move lengthy examples, templates or specialized procedures to files beside it only when useful. Say when to read each file and use absolute paths in the instructions:
+C:\Users\Joshua\Projects\Agentic Harness\skills\<command>\<file>
+Replace placeholders with the real command and file. Keep personal writing out of tracked content and test prompts. Personal samples belong only in the main checkout's ignored samples\ subfolder for that skill. Treat STATUS: TEMPLATE as unfilled.
+
+Check the draft
+
+Measure the actual text using JavaScript string length, including line breaks. Require nonempty text under 8,000 characters. Check command validity, conflicting instructions, preservation of existing requirements and every file reference. For pending changes, verify the corresponding worktree files before landing. Report unavailable checks honestly.
+
+Test one decision under pressure
+
+Pick a consequential rule and privately define an observable pass condition. Build a short fictional task where following a tempting shortcut would violate that rule. For example, a rushed handoff includes an outdated example with facts missing from the current input. Ask for the actual deliverable or actions the agent would take, never a quiz about the rule.
+
+By default run one fresh subagent on the current subscription when permitted and available. Respect requests to skip testing. Give it only the draft under test, necessary sanitized excerpts of references and the fictional task. Supply the pending text directly so it cannot read a stale installed version. Withhold the grading criteria and authoring conversation. Require a simulated response only, with no tools, real changes, external actions or further delegation. Keep the response focused on the decision.
+
+Compare what it did with the pass condition. If it failed, correct the smallest ambiguous or missing instruction and walk through the scenario locally. Do not automatically run a second agent. If delegation is unavailable, disallowed or fails, do a local walkthrough and label it as such. Never claim independent verification of a change made after the test.
+
+Deliver
+
+Repeat the text and reference checks on the final version. Follow the repository's normal delivery process for authorized edits. Report the command, one example invocation, final character count, changed files, test outcome and any remaining limitations. Link the exact skill-text.txt and tell the user to paste it into the sidebar Skills modal under the command name without the slash, or re-paste it into the existing entry after a revision. Editing files alone does not activate a skill. Never edit the Harness database.
