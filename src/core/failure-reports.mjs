@@ -40,7 +40,9 @@ export class FailureReports {
     this.active = null;
   }
   row(id) {
-    const row = this.db.prepare("SELECT * FROM failure_reports WHERE id=?").get(id);
+    const row = this.db
+      .prepare("SELECT * FROM failure_reports WHERE id=?")
+      .get(id);
     if (!row) return null;
     return {
       id: row.id,
@@ -66,13 +68,17 @@ export class FailureReports {
   nextWindow() {
     return (
       this.db
-        .prepare("SELECT MAX(window_to) AS id FROM failure_reports WHERE status='done'")
+        .prepare(
+          "SELECT MAX(window_to) AS id FROM failure_reports WHERE status='done'",
+        )
         .get().id ?? 0
     );
   }
   summary(now = Date.now()) {
     const last = this.db
-      .prepare("SELECT created_at FROM failure_reports WHERE status='done' ORDER BY created_at DESC LIMIT 1")
+      .prepare(
+        "SELECT created_at FROM failure_reports WHERE status='done' ORDER BY created_at DESC LIMIT 1",
+      )
       .get()?.created_at;
     return {
       lastAt: last ?? null,
@@ -81,24 +87,29 @@ export class FailureReports {
     };
   }
   list() {
+    // A preview holds every signature with its examples (hundreds of KB), so
+    // SQLite picks out the few fields the list shows instead of parsing it here.
     const rows = this.db
-      .prepare("SELECT id FROM failure_reports ORDER BY created_at DESC LIMIT 20")
+      .prepare(
+        `SELECT id, status, created_at AS createdAt, error,
+           json_extract(preview,'$.window') AS window,
+           json_extract(preview,'$.totals') AS totals,
+           json_array_length(result,'$.groups') AS groups
+         FROM failure_reports ORDER BY created_at DESC LIMIT 20`,
+      )
       .all();
     return {
       ...this.summary(),
       worker: this.worker(),
-      reports: rows.map(({ id }) => {
-        const r = this.row(id);
-        return {
-          id: r.id,
-          status: r.status,
-          createdAt: r.createdAt,
-          window: r.preview?.window ?? null,
-          totals: r.preview?.totals ?? null,
-          groups: r.result?.groups.length ?? null,
-          error: r.error,
-        };
-      }),
+      reports: rows.map((r) => ({
+        id: r.id,
+        status: r.status,
+        createdAt: r.createdAt,
+        window: r.window ? JSON.parse(r.window) : null,
+        totals: r.totals ? JSON.parse(r.totals) : null,
+        groups: r.groups ?? null,
+        error: r.error,
+      })),
     };
   }
   // The first configured delegation worker that can run now.
@@ -120,7 +131,8 @@ export class FailureReports {
     return { available: false, reason: reasons.join(" ") };
   }
   busy() {
-    if (this.active) throw new Error("A failure report is already being prepared.");
+    if (this.active)
+      throw new Error("A failure report is already being prepared.");
   }
   // Starts the host pass and returns the new report at once; it reads
   // "mining" until the preview is ready.
@@ -136,7 +148,9 @@ export class FailureReports {
       .run(id, "mining", now, now, fromEvent);
     // Older previews that never ran cover the same window and are only noise.
     this.db
-      .prepare("DELETE FROM failure_reports WHERE id<>? AND status IN ('ready','failed') AND result IS NULL")
+      .prepare(
+        "DELETE FROM failure_reports WHERE id<>? AND status IN ('ready','failed') AND result IS NULL",
+      )
       .run(id);
     this.active = this.mine({ fromEvent })
       .then((mined) => {
@@ -149,7 +163,9 @@ export class FailureReports {
           error: null,
         });
       })
-      .catch((error) => this.update(id, { status: "failed", error: error.message }))
+      .catch((error) =>
+        this.update(id, { status: "failed", error: error.message }),
+      )
       .finally(() => (this.active = null));
     return this.row(id);
   }
@@ -157,14 +173,23 @@ export class FailureReports {
     if (this.store.path === ":memory:")
       return Promise.resolve().then(() => mineFailures(this.db, options));
     return new Promise((resolve, reject) => {
-      const worker = new Worker(new URL("./failure-mining-worker.mjs", import.meta.url), {
-        workerData: { path: this.store.path, options },
-      });
+      const worker = new Worker(
+        new URL("./failure-mining-worker.mjs", import.meta.url),
+        {
+          workerData: { path: this.store.path, options },
+        },
+      );
       worker.once("message", (message) =>
-        message.error ? reject(new Error(message.error)) : resolve(message.result),
+        message.error
+          ? reject(new Error(message.error))
+          : resolve(message.result),
       );
       worker.once("error", reject);
-      worker.once("exit", (code) => code && reject(new Error("The history scan stopped unexpectedly.")));
+      worker.once(
+        "exit",
+        (code) =>
+          code && reject(new Error("The history scan stopped unexpectedly.")),
+      );
     });
   }
   // Runs the one model pass the owner confirmed. Returns at once; the report
@@ -176,7 +201,9 @@ export class FailureReports {
     if (!report.preview || !["ready", "failed"].includes(report.status))
       throw new Error("This report has no preview to run.");
     if (!report.preview.material.included.length)
-      throw new Error("No failure moments were found, so there is nothing to group.");
+      throw new Error(
+        "No failure moments were found, so there is nothing to group.",
+      );
     const worker = this.worker();
     if (!worker.available) throw new Error(worker.reason);
     this.update(id, { status: "running", error: null });
@@ -185,7 +212,10 @@ export class FailureReports {
     const limit = new AbortController(),
       timer = setTimeout(() => limit.abort(), this.passTimeoutMs);
     this.active = this.controller.workers[worker.provider]({
-      cwd: this.store.path === ":memory:" ? process.cwd() : dirname(this.store.path),
+      cwd:
+        this.store.path === ":memory:"
+          ? process.cwd()
+          : dirname(this.store.path),
       model: worker.model,
       effort: worker.effort,
       task,

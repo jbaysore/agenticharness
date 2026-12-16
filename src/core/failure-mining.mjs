@@ -5,13 +5,9 @@
 import { commandEvidence } from "./reliability.mjs";
 import { tokensOf } from "./delegation.mjs";
 import { GOAL_RESUME_TEXT } from "./modes.mjs";
+import { DETECTORS } from "./failure-detectors.mjs";
 
-export const DETECTORS = {
-  denials: "Denials",
-  "tools-checks": "Failed tools and checks",
-  "corrections-stops": "Corrections and stops",
-  "interruptions-goals": "Interruptions and Goal trouble",
-};
+export { DETECTORS };
 export const MAX_EXAMPLES = 3,
   MAX_SIGNATURES = 2000,
   // The owner's cap on material for one model pass, in tokens.
@@ -26,8 +22,9 @@ const ENVIRONMENT =
 const SEARCHES = new Set(["rg", "grep", "findstr", "select-string"]);
 // Short messages right after a reply that read like the user correcting or
 // redirecting the agent. A heuristic: the report labels them as possible.
+// "Don't" counts unless it is the owner being unsure ("I don't know").
 const CORRECTION =
-  /^(no\b|nope\b|wrong\b|stop\b|wait\b)|\b(don'?t|do not|why did you|why are you|that'?s not|that is not|not what i|you didn'?t|you forgot|you missed|undo|revert|instead)\b/i;
+  /^(no\b|nope\b|wrong\b|stop\b|wait\b)|\b(?:don'?t|do not)\b(?!\s+(?:really\s+|actually\s+)?(?:know|understand|think|mind|care|love|see a reason)\b)|\b(why did you|why are you|that'?s not|that is not|not what i|you didn'?t|you forgot|you missed|undo|revert|instead)\b/i;
 // Messages Harness itself sends on the user's behalf (Goal resumes, usage
 // continuations). Their "do not repeat completed work" is not a correction.
 const HARNESS_PROMPT =
@@ -36,7 +33,9 @@ const harnessPrompt = (text) =>
   text.startsWith(GOAL_RESUME_TEXT) || HARNESS_PROMPT.test(text);
 
 const clip = (text, n = EXCERPT) => {
-  const flat = String(text ?? "").replace(/\s+/g, " ").trim();
+  const flat = String(text ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
   return flat.length > n ? flat.slice(0, n - 1) + "…" : flat;
 };
 const parse = (text) => {
@@ -70,10 +69,16 @@ export function commandHead(command) {
   const wrapped = text.match(
     /^(?:"[^"]*"|\S+)\s+(?:-\w+\s+)*?(?:-Command|-c|-lc)\s+(.*)$/is,
   );
-  if (wrapped && /powershell|pwsh|bash|sh(\.exe)?"?$/i.test(text.split(/\s/)[0]))
+  if (
+    wrapped &&
+    /powershell|pwsh|bash|sh(\.exe)?"?$/i.test(text.split(/\s/)[0])
+  )
     text = wrapped[1].replace(/^["']|["']$/g, "");
   text = text
-    .replace(/^(?:cd|set-location)\s+(?:"[^"]*"|'[^']*'|\S+)\s*(?:&&|;)\s*/i, "")
+    .replace(
+      /^(?:cd|set-location)\s+(?:"[^"]*"|'[^']*'|\S+)\s*(?:&&|;)\s*/i,
+      "",
+    )
     .replace(/^&\s*/, "");
   const [first = "", second = ""] = text.match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
   const program = first
@@ -82,9 +87,10 @@ export function commandHead(command) {
     .at(-1)
     .replace(/\.(exe|cmd|ps1|bat)$/i, "")
     .toLowerCase();
-  const sub = /^[a-z][\w:-]*$/i.test(second) || /^--?[a-z]/i.test(second)
-    ? " " + second.toLowerCase()
-    : "";
+  const sub =
+    /^[a-z][\w:-]*$/i.test(second) || /^--?[a-z]/i.test(second)
+      ? " " + second.toLowerCase()
+      : "";
   return (program + sub).trim() || "unknown";
 }
 
@@ -93,7 +99,8 @@ function landReason(description) {
   if (/conflict/i.test(text)) return "conflicts with main";
   if (/uncommitted/i.test(text)) return "uncommitted changes";
   if (/nothing to land/i.test(text)) return "nothing to land";
-  if (/could not move/i.test(text)) return "project folder could not move forward";
+  if (/could not move/i.test(text))
+    return "project folder could not move forward";
   if (/not on |is on .*, not/i.test(text)) return "wrong branch";
   if (/check/i.test(text)) return "check failed";
   return normalize(text, 6) || "unknown";
@@ -132,14 +139,19 @@ function collector(titles) {
         entry.examples.length < MAX_EXAMPLES &&
         (oneChat ||
           !entry.examples.some(
-            (e) => e.conversationId && e.conversationId === moment.conversationId,
+            (e) =>
+              e.conversationId && e.conversationId === moment.conversationId,
           ))
       )
         entry.examples.push(example(moment));
       signatures.set(id, entry);
     },
     env(key, label) {
-      const entry = environment.get(key) ?? { key, label: clip(label, 160), count: 0 };
+      const entry = environment.get(key) ?? {
+        key,
+        label: clip(label, 160),
+        count: 0,
+      };
       entry.count++;
       environment.set(key, entry);
     },
@@ -150,15 +162,23 @@ function collector(titles) {
 // Messages, approvals and runs have no event id, so they are windowed by the
 // times of those two events.
 export function mineFailures(db, { fromEvent = 0, toEvent } = {}) {
-  const last = db.prepare("SELECT COALESCE(MAX(id),0) AS id FROM events").get().id;
+  const last = db
+    .prepare("SELECT COALESCE(MAX(id),0) AS id FROM events")
+    .get().id;
   toEvent = Math.min(toEvent ?? last, last);
   const timeOf = (id) =>
-    db.prepare("SELECT created_at FROM events WHERE id<=? ORDER BY id DESC LIMIT 1").get(id)
-      ?.created_at ?? "";
+    db
+      .prepare(
+        "SELECT created_at FROM events WHERE id<=? ORDER BY id DESC LIMIT 1",
+      )
+      .get(id)?.created_at ?? "";
   const fromTime = fromEvent > 0 ? timeOf(fromEvent) : "",
     toTime = timeOf(toEvent) || new Date().toISOString();
   const titles = new Map(
-    db.prepare("SELECT id, title FROM conversations").all().map((c) => [c.id, c.title]),
+    db
+      .prepare("SELECT id, title FROM conversations")
+      .all()
+      .map((c) => [c.id, c.title]),
   );
   const found = collector(titles);
   const work = (kinds, order = "k.event_id") =>
@@ -193,7 +213,10 @@ export function mineFailures(db, { fromEvent = 0, toEvent } = {}) {
         "denials",
         "goal-declined:" + normalize(p.item?.description, 5),
         "Goal mode declined an action that needs you",
-        { ...moment, excerpt: `${p.item?.title ?? ""}. ${p.item?.description ?? ""}` },
+        {
+          ...moment,
+          excerpt: `${p.item?.title ?? ""}. ${p.item?.description ?? ""}`,
+        },
       );
   }
   const declined = db
@@ -208,7 +231,9 @@ export function mineFailures(db, { fromEvent = 0, toEvent } = {}) {
       reviewer = /^Independent review/.test(response.reason ?? "");
     found.add(
       "denials",
-      "declined:" + (request.kind ?? "action") + (reviewer ? ":plan-reviewer" : ""),
+      "declined:" +
+        (request.kind ?? "action") +
+        (reviewer ? ":plan-reviewer" : ""),
       reviewer
         ? "The independent plan reviewer sent a plan back"
         : `You declined a ${request.kind ?? "request"}`,
@@ -235,7 +260,12 @@ export function mineFailures(db, { fromEvent = 0, toEvent } = {}) {
         at: c.observedAt,
         excerpt: `${c.command} (${c.outcome}${Number.isInteger(c.exitCode) ? ", exit " + c.exitCode : ""})`,
       };
-      found.add("tools-checks", `command:${head}:${c.outcome}`, `Command ${c.outcome}: ${head}`, moment);
+      found.add(
+        "tools-checks",
+        `command:${head}:${c.outcome}`,
+        `Command ${c.outcome}: ${head}`,
+        moment,
+      );
       const same = normalize(c.command, 24);
       const seen = failures.get(same);
       if (seen === 1)
@@ -250,7 +280,14 @@ export function mineFailures(db, { fromEvent = 0, toEvent } = {}) {
     batch = [];
   };
   for (const row of work(
-    ["tool", "tool-result", "host-command", "tool_call", "tool_call_update", "land-result"],
+    [
+      "tool",
+      "tool-result",
+      "host-command",
+      "tool_call",
+      "tool_call_update",
+      "land-result",
+    ],
     "k.run_id, k.event_id",
   )) {
     if (row.runId !== runId) {
@@ -261,14 +298,25 @@ export function mineFailures(db, { fromEvent = 0, toEvent } = {}) {
     if (!payload) continue;
     if (row.kind === "land-result" && payload.result?.landed === false) {
       const reason = landReason(payload.item?.description);
-      found.add("tools-checks", "land:" + reason, "land_changes did not land: " + reason, {
-        ...row,
-        eventId: row.id,
-        at: row.createdAt,
-        excerpt: payload.item?.description,
-      });
+      found.add(
+        "tools-checks",
+        "land:" + reason,
+        "land_changes did not land: " + reason,
+        {
+          ...row,
+          eventId: row.id,
+          at: row.createdAt,
+          excerpt: payload.item?.description,
+        },
+      );
     }
-    batch.push({ id: row.id, runId: row.runId, conversationId: row.conversationId, createdAt: row.createdAt, payload });
+    batch.push({
+      id: row.id,
+      runId: row.runId,
+      conversationId: row.conversationId,
+      createdAt: row.createdAt,
+      payload,
+    });
   }
   if (batch.length) flush();
 
@@ -280,7 +328,12 @@ export function mineFailures(db, { fromEvent = 0, toEvent } = {}) {
       "corrections-stops",
       "stop:" + row.conversationId,
       `You stopped a turn in "${titles.get(row.conversationId) ?? "a chat"}"`,
-      { ...row, eventId: row.id, at: row.createdAt, excerpt: "Task: " + prompt(row.runId) },
+      {
+        ...row,
+        eventId: row.id,
+        at: row.createdAt,
+        excerpt: "Task: " + prompt(row.runId),
+      },
       { oneChat: true },
     );
   }
@@ -329,29 +382,53 @@ export function mineFailures(db, { fromEvent = 0, toEvent } = {}) {
     found.add(
       "interruptions-goals",
       interrupted ? "run-interrupted" : "run-failed:" + normalize(run.error, 6),
-      interrupted ? "A turn was interrupted" : "A turn failed: " + (run.error ?? "no error recorded"),
-      { ...run, excerpt: `${run.error ? run.error + " | " : ""}Task: ${prompt(run.runId)}` },
+      interrupted
+        ? "A turn was interrupted"
+        : "A turn failed: " + (run.error ?? "no error recorded"),
+      {
+        ...run,
+        excerpt: `${run.error ? run.error + " | " : ""}Task: ${prompt(run.runId)}`,
+      },
     );
   }
   const paused = new Map();
-  for (const row of work(["error", "billing-stop", "goal-recovery", "goal-recovered", "goal"])) {
+  for (const row of work([
+    "error",
+    "billing-stop",
+    "goal-recovery",
+    "goal-recovered",
+    "goal",
+  ])) {
     const p = parse(row.payload);
     if (!p) continue;
     const moment = { ...row, eventId: row.id, at: row.createdAt };
-    if (row.kind === "billing-stop") found.env("billing-stop", p.reason ?? "Billing stop");
+    if (row.kind === "billing-stop")
+      found.env("billing-stop", p.reason ?? "Billing stop");
     else if (row.kind === "error") {
       const message = p.error?.message ?? String(p.error ?? "");
-      if (ENVIRONMENT.test(message) || /usageLimit/i.test(JSON.stringify(p.error?.codexErrorInfo ?? "")))
+      if (
+        ENVIRONMENT.test(message) ||
+        /usageLimit/i.test(JSON.stringify(p.error?.codexErrorInfo ?? ""))
+      )
         found.env("provider:" + normalize(message, 5), message);
       else
-        found.add("interruptions-goals", "provider-error:" + normalize(message, 5), "Provider error: " + message, {
-          ...moment,
-          excerpt: message,
-        });
+        found.add(
+          "interruptions-goals",
+          "provider-error:" + normalize(message, 5),
+          "Provider error: " + message,
+          {
+            ...moment,
+            excerpt: message,
+          },
+        );
     } else if (row.kind === "goal") {
       // Goal status is re-sent often; only a change into "paused" counts.
       const state = /^Goal (\w+)/.exec(p.item?.title ?? "")?.[1] ?? "";
-      const chat = paused.get(row.conversationId) ?? { state: "", count: 0, moment: null };
+      const chat = paused.get(row.conversationId) ?? {
+        state: "",
+        count: 0,
+        moment: null,
+      };
       if (state === "paused" && chat.state !== "paused") {
         chat.count++;
         chat.moment = { ...moment, excerpt: p.item?.title };
@@ -359,17 +436,29 @@ export function mineFailures(db, { fromEvent = 0, toEvent } = {}) {
       chat.state = state;
       paused.set(row.conversationId, chat);
     } else
-      found.add("interruptions-goals", row.kind, row.kind === "goal-recovery" ? "Harness repaired a Goal" : "Harness recovered a Goal", {
-        ...moment,
-        excerpt: `${p.item?.title ?? ""}. ${p.item?.description ?? ""}`,
-      });
+      found.add(
+        "interruptions-goals",
+        row.kind,
+        row.kind === "goal-recovery"
+          ? "Harness repaired a Goal"
+          : "Harness recovered a Goal",
+        {
+          ...moment,
+          excerpt: `${p.item?.title ?? ""}. ${p.item?.description ?? ""}`,
+        },
+      );
   }
   for (const [, chat] of paused)
     if (chat.count > 1)
-      found.add("interruptions-goals", "goal-paused-repeatedly", "A Goal paused more than once", {
-        ...chat.moment,
-        excerpt: `Paused ${chat.count} times. ${chat.moment.excerpt ?? ""}`,
-      });
+      found.add(
+        "interruptions-goals",
+        "goal-paused-repeatedly",
+        "A Goal paused more than once",
+        {
+          ...chat.moment,
+          excerpt: `Paused ${chat.count} times. ${chat.moment.excerpt ?? ""}`,
+        },
+      );
 
   const all = [...found.signatures.values()].sort((a, b) => b.count - a.count);
   const totals = Object.fromEntries(Object.keys(DETECTORS).map((d) => [d, 0]));
@@ -383,7 +472,9 @@ export function mineFailures(db, { fromEvent = 0, toEvent } = {}) {
   return {
     window: { fromEvent, toEvent, fromTime: fromTime || null, toTime },
     totals,
-    environment: [...found.environment.values()].sort((a, b) => b.count - a.count),
+    environment: [...found.environment.values()].sort(
+      (a, b) => b.count - a.count,
+    ),
     signatureCount: all.length,
     signatures: all.slice(0, MAX_SIGNATURES).map(({ chats, ...s }, i) => ({
       ...s,
@@ -425,16 +516,21 @@ const text = (value, n) => clip(typeof value === "string" ? value : "", n);
 export function taxonomy(answer, signatures, included) {
   const start = answer.indexOf("{"),
     end = answer.lastIndexOf("}");
-  if (start < 0 || end < start) throw new Error("The worker did not return JSON.");
+  if (start < 0 || end < start)
+    throw new Error("The worker did not return JSON.");
   const parsed = JSON.parse(answer.slice(start, end + 1));
   const sent = new Set(included),
-    byId = new Map(signatures.filter((s) => sent.has(s.id)).map((s) => [s.id, s])),
+    byId = new Map(
+      signatures.filter((s) => sent.has(s.id)).map((s) => [s.id, s]),
+    ),
     used = new Set();
   const groups = (Array.isArray(parsed?.groups) ? parsed.groups : [])
     .map((g) => {
-      const ids = [...new Set((Array.isArray(g?.signatures) ? g.signatures : []).map(String))].filter(
-        (id) => byId.has(id) && !used.has(id),
-      );
+      const ids = [
+        ...new Set(
+          (Array.isArray(g?.signatures) ? g.signatures : []).map(String),
+        ),
+      ].filter((id) => byId.has(id) && !used.has(id));
       ids.forEach((id) => used.add(id));
       const members = ids.map((id) => byId.get(id));
       return {
@@ -448,5 +544,8 @@ export function taxonomy(answer, signatures, included) {
     })
     .filter((g) => g.name && g.signatures.length)
     .sort((a, b) => b.count - a.count);
-  return { groups, unclassified: [...byId.keys()].filter((id) => !used.has(id)) };
+  return {
+    groups,
+    unclassified: [...byId.keys()].filter((id) => !used.has(id)),
+  };
 }

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { api } from "./api.mjs";
 import { Modal } from "./components.jsx";
-import { DETECTORS } from "../core/failure-mining.mjs";
+import { DETECTORS } from "../core/failure-detectors.mjs";
 
 const count = (n) => Number(n ?? 0).toLocaleString("en-US");
 const day = (at) => (at ? new Date(at).toLocaleDateString() : "");
@@ -195,11 +195,11 @@ export function ReportsModal({ onOpenChat, onChanged, onClose }) {
     <Modal title="Failure reports" wide onClose={onClose}>
       <p>
         The host reads chat history for moments where an agent probably went
-        wrong: denials, failed or repeated commands and checks, your
-        corrections and stops, and interrupted turns or Goals. That reading
-        costs no usage. One pass on a low-cost worker then groups them into
-        causes with a proposed fix for each, and it runs only when you choose
-        to. A report changes nothing by itself.
+        wrong: denials, failed or repeated commands and checks, your corrections
+        and stops, and interrupted turns or Goals. That reading costs no usage.
+        One pass on a low-cost worker then groups them into causes with a
+        proposed fix for each, and it runs only when you choose to. A report
+        changes nothing by itself.
       </p>
       <div className="skill-actions">
         <button
@@ -208,7 +208,9 @@ export function ReportsModal({ onOpenChat, onChanged, onClose }) {
           disabled={!list || working}
           onClick={start}
         >
-          {list?.lastAt ? "Prepare the next report" : "Prepare the first report"}
+          {list?.lastAt
+            ? "Prepare the next report"
+            : "Prepare the first report"}
         </button>
         {list && (
           <span className="muted small">
