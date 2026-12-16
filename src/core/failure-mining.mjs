@@ -4,6 +4,7 @@
 // counted signatures with a few examples each.
 import { commandEvidence } from "./reliability.mjs";
 import { tokensOf } from "./delegation.mjs";
+import { GOAL_RESUME_TEXT } from "./modes.mjs";
 
 export const DETECTORS = {
   denials: "Denials",
@@ -27,6 +28,12 @@ const SEARCHES = new Set(["rg", "grep", "findstr", "select-string"]);
 // redirecting the agent. A heuristic: the report labels them as possible.
 const CORRECTION =
   /^(no\b|nope\b|wrong\b|stop\b|wait\b)|\b(don'?t|do not|why did you|why are you|that'?s not|that is not|not what i|you didn'?t|you forgot|you missed|undo|revert|instead)\b/i;
+// Messages Harness itself sends on the user's behalf (Goal resumes, usage
+// continuations). Their "do not repeat completed work" is not a correction.
+const HARNESS_PROMPT =
+  /^(?:Included usage (?:ran out on|has reset)\b|The paused goal moves from )/;
+const harnessPrompt = (text) =>
+  text.startsWith(GOAL_RESUME_TEXT) || HARNESS_PROMPT.test(text);
 
 const clip = (text, n = EXCERPT) => {
   const flat = String(text ?? "").replace(/\s+/g, " ").trim();
@@ -106,7 +113,9 @@ function collector(titles) {
   return {
     signatures,
     environment,
-    add(detector, key, label, moment) {
+    // A key that already names one chat (stops, corrections) keeps examples
+    // from that chat; any other key prefers examples from different chats.
+    add(detector, key, label, moment, { oneChat = false } = {}) {
       const id = detector + "|" + key;
       const entry = signatures.get(id) ?? {
         detector,
@@ -121,9 +130,10 @@ function collector(titles) {
       // Examples from different chats say more than three from one.
       if (
         entry.examples.length < MAX_EXAMPLES &&
-        !entry.examples.some(
-          (e) => e.conversationId && e.conversationId === moment.conversationId,
-        )
+        (oneChat ||
+          !entry.examples.some(
+            (e) => e.conversationId && e.conversationId === moment.conversationId,
+          ))
       )
         entry.examples.push(example(moment));
       signatures.set(id, entry);
@@ -271,6 +281,7 @@ export function mineFailures(db, { fromEvent = 0, toEvent } = {}) {
       "stop:" + row.conversationId,
       `You stopped a turn in "${titles.get(row.conversationId) ?? "a chat"}"`,
       { ...row, eventId: row.id, at: row.createdAt, excerpt: "Task: " + prompt(row.runId) },
+      { oneChat: true },
     );
   }
   const replies = db
@@ -283,7 +294,12 @@ export function mineFailures(db, { fromEvent = 0, toEvent } = {}) {
     )
     .iterate(fromTime, toTime);
   for (const row of replies) {
-    if (row.content.length > 1500 || !CORRECTION.test(row.content.slice(0, 400))) continue;
+    if (
+      row.content.length > 1500 ||
+      harnessPrompt(row.content) ||
+      !CORRECTION.test(row.content.slice(0, 400))
+    )
+      continue;
     found.add(
       "corrections-stops",
       "correction:" + row.conversationId,
@@ -292,6 +308,7 @@ export function mineFailures(db, { fromEvent = 0, toEvent } = {}) {
         ...row,
         excerpt: `You: ${clip(row.content, 260)} | After the agent said: ${clip(String(row.previous ?? "").slice(-300), 130)}`,
       },
+      { oneChat: true },
     );
   }
 

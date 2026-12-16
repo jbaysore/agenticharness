@@ -10,6 +10,7 @@ import {
   taxonomy,
 } from "../src/core/failure-mining.mjs";
 import { WorkerUnavailable } from "../src/providers/workers.mjs";
+import { GOAL_RESUME_TEXT } from "../src/core/modes.mjs";
 
 const haiku = { provider: "claude", model: "haiku", effort: null };
 const providers = [
@@ -61,6 +62,10 @@ function history(store) {
   store.addMessage({ conversationId: chat.id, role: "user", content: "No, don't touch the parser." });
   store.addMessage({ conversationId: chat.id, role: "assistant", content: "Reverted." });
   store.addMessage({ conversationId: chat.id, role: "user", content: "Thanks, looks good." });
+  store.addMessage({ conversationId: chat.id, role: "assistant", content: "Paused." });
+  store.addMessage({ conversationId: chat.id, role: "user", content: GOAL_RESUME_TEXT });
+  store.addMessage({ conversationId: chat.id, role: "assistant", content: "Renamed the module." });
+  store.addMessage({ conversationId: chat.id, role: "user", content: "Why did you rename it? Revert that." });
   run("failed", "Included Codex quota is exhausted.");
   run("failed", "The agent did not confirm suspension.");
   run("interrupted");
@@ -93,8 +98,11 @@ test("mines each kind of failure moment and sets usage limits apart", () => {
   assert.ok(!Object.keys(keys).some((k) => k.startsWith("command:npm run")), "a passing command is not a failure");
   assert.equal(keys["land:conflicts with main"].count, 1);
   assert.equal(keys["stop:" + chat.id].count, 1);
-  assert.equal(keys["correction:" + chat.id].count, 1);
+  // Harness's own Goal resume text is not a correction, and one chat's
+  // corrections keep more than one example.
+  assert.equal(keys["correction:" + chat.id].count, 2);
   assert.match(keys["correction:" + chat.id].examples[0].excerpt, /don't touch the parser/);
+  assert.match(keys["correction:" + chat.id].examples[1].excerpt, /Why did you rename it/);
   assert.equal(keys["run-failed:the agent did not confirm suspension"].count, 1);
   assert.equal(keys["run-interrupted"].count, 1);
   assert.equal(keys["goal-paused-repeatedly"].count, 1);

@@ -46,8 +46,10 @@ lands, stops, likely corrections, failed or interrupted turns and Goals paused
 more than once, then one pass on the delegation worker (at most about 90k
 tokens, shown first) groups them into causes with a proposed fix. The first
 report covers all history, later ones what came after the last; due every 30
-days, run by hand until item 6. The first host pass found about 2,800 moments
-in 777 signatures.
+days, run by hand until item 6. A host pass over all history on 2026-12-16
+found about 2,800 moments in about 760 signatures. Messages Harness sends on
+the owner's behalf (Goal resumes, usage continuations) are not counted as
+corrections.
 
 ### 2. Skill-writer skill
 
@@ -71,7 +73,7 @@ Brief:
 
 > Scope gardening skills for Harness. Read docs/AGENT-CAPABILITY-ROADMAP.md
 > ("How each item starts" and item 3) first; plan with the owner before writing
-> them, and use the skill-writer skill if it exists. Starting idea: three
+> them, and use /skill-writer (item 2) to write them. Starting idea: three
 > skills. garden-docs compares README.md and docs/*.md (especially
 > OPERATIONS.md, BACKLOG.md and PLAN.md) with the code and git history and fixes
 > stale, duplicated or contradicted claims. garden-code looks for duplicated
@@ -104,8 +106,9 @@ Brief:
 > per-turn and per-day caps the host enforces, a tool description that names
 > when to use it (stuck after two failed approaches, before a hard-to-reverse
 > architecture choice, before claiming a large change is complete) and when not
-> to, and a recorded event per call so the transcript mining report can measure
-> it. Subscription only; stop on usage limits. Settle with the owner: the
+> to, and a recorded event per call, with a matching detector in
+> src/core/failure-mining.mjs so failure reports (item 1) can show how it was
+> used. Subscription only; stop on usage limits. Settle with the owner: the
 > situations they want it used in, the caps, and how they want to see that it
 > was used.
 
@@ -123,8 +126,9 @@ Brief:
 > docs/AGENT-CAPABILITY-ROADMAP.md ("How each item starts" and item 5) first;
 > plan with the owner before implementing. Starting idea: a script wired into
 > npm test so land_changes runs it. Candidate rules come from fix commits in git
-> history and from Memory Web lessons and gotchas for the agentic-harness
-> project (start with windowsHide on every spawn/execFile/fork call). Only rules
+> history, from Memory Web lessons and gotchas for the agentic-harness project,
+> and from the latest failure report's groups (item 1); start with windowsHide
+> on every spawn/execFile/fork call. Only rules
 > a simple static check can verify with few false positives. Each failure
 > message says what is wrong, why it matters in one line, and exactly how to fix
 > it, since an agent will read it; an inline exemption comment with a reason is
@@ -137,8 +141,8 @@ about Y on Fridays"). A timer hands it to an agent every 30 minutes; the agent
 decides whether anything needs doing and stays quiet when nothing does. It makes
 the agent act without being asked. Separately, cron-style schedules run named
 jobs at set times. Harness has only one-shot timers (`pause_until`) and watches.
-This item also lets the gardening skills (item 3) run without the owner
-remembering them.
+This item also lets the gardening skills (item 3) and the monthly failure
+report (item 1) run without the owner remembering them.
 
 Brief:
 
@@ -151,7 +155,7 @@ Brief:
 > starts a fresh chat or resumes one, what the host can check without any model
 > call so a model wakes only when something changed, how results reach the owner
 > (existing pings are preferred over digests), and how cron-style jobs such as
-> gardening are defined and shown. Estimate weekly usage for the owner's likely
+> gardening and the failure report (due every 30 days) are defined and shown. Estimate weekly usage for the owner's likely
 > setup before recommending a design.
 
 ## Explore
