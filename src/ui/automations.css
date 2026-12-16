@@ -1,0 +1,64 @@
+.automations {
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.automations h3 {
+  margin: 22px 0 8px;
+  font-size: 15px;
+}
+.automations .skill-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 12px 0;
+}
+.automation-row {
+  border-top: 1px solid var(--line);
+  padding: 14px 0;
+}
+.automation-row strong {
+  font-size: 15px;
+}
+.automation-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: 12px;
+  margin: 14px 0;
+}
+.automation-fields label {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+  min-width: 0;
+}
+.automation-fields .full {
+  grid-column: 1/-1;
+}
+.automation-fields .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.automation-fields :is(input:not([type="checkbox"]), textarea, select) {
+  width: 100%;
+  min-width: 0;
+  padding: 9px;
+  background: var(--surface, #191919);
+  color: inherit;
+  border: 1px solid var(--line-stronger);
+  border-radius: 8px;
+  font: inherit;
+}
+.automation-fields input[type="checkbox"] {
+  width: auto;
+}
+.automation-fields textarea {
+  resize: vertical;
+}
+.automations .error-text {
+  position: sticky;
+  bottom: 0;
+  background: var(--surface, #191919);
+  padding: 10px;
+}

@@ -4,6 +4,7 @@ import "@fontsource-variable/inter";
 import "@fontsource-variable/newsreader/opsz.css";
 import "@fontsource-variable/newsreader/opsz-italic.css";
 import "./style.css";
+import {Automations} from "./automations.jsx";
 import { api } from "./api.mjs";
 import { refreshQueue } from "./refresh-queue.mjs";
 import { resolveFileLink } from "./file-links.mjs";
@@ -105,6 +106,13 @@ const loadedBuild = new URL(
 ).searchParams.get("v");
 
 function App() {
+  const [automationDraft, setAutomationDraft] = useState(null);
+  const [reportId, setReportId] = useState(null);
+  useEffect(() => {
+    const show = e => { setAutomationDraft(e.detail); setModal("automations"); };
+    window.addEventListener("automation-draft", show);
+    return () => window.removeEventListener("automation-draft", show);
+  }, []);
   const [turnSound] = useState(createTurnSound);
   const [soundEnabled, setSoundEnabled] = useState(turnSound.isEnabled);
   useEffect(() => turnSound.listen(setSoundEnabled), [turnSound]);
@@ -751,6 +759,7 @@ function App() {
           "approval-resolved",
           "rules",
           "settings",
+          "automations",
           "skills",
           "terminals",
         ].includes(e.type)
@@ -957,11 +966,11 @@ function App() {
     ],
     active = activeChats(state.conversations),
     pinned = pinnedChats(state.conversations),
-    recent = recentChats(state.conversations),
+    recent = recentChats(state.conversations.filter(c=>c.origin_source !== "automation")),
     recentLimit = folderLimits.recents ?? INITIAL_CHAT_LIMIT,
     projectNameOf = (c) =>
       state.projects.find((p) => p.id === c.project_id)?.name,
-    attention = attentionCount(state.conversations),
+    attention = attentionCount(state.conversations) + (state.automations?.unread ?? 0),
     foldersOpen = openFolderIds(expandedFolders, selectedProject);
   useEffect(() => {
     document.title =
@@ -1403,7 +1412,8 @@ function App() {
                 (c) => folderOfChat(c) === p.id,
               ),
               archived = sidebarOrder(mine.filter((c) => c.archived_at)),
-              openChats = sidebarOrder(mine.filter((c) => !c.archived_at)),
+              scheduledChats = sidebarOrder(mine.filter(c => !c.archived_at && c.origin_source === "automation")),
+              openChats = sidebarOrder(mine.filter((c) => !c.archived_at && c.origin_source !== "automation")),
               open = foldersOpen.includes(p.id),
               showingArchived = archivedOpen.includes(p.id);
             const chatLimit = folderLimits[p.id] ?? INITIAL_CHAT_LIMIT,
@@ -1469,6 +1479,10 @@ function App() {
                 {open && (
                   <div id={`project-${p.id}-chats`}>
                     {pagedChats(openChats, p.id, chatLimit)}
+                    {!!scheduledChats.length && <details>
+                      <summary className="archived-toggle">Scheduled ({scheduledChats.length})</summary>
+                      {pagedChats(scheduledChats, p.id + ":scheduled", folderLimits[p.id + ":scheduled"] ?? INITIAL_CHAT_LIMIT)}
+                    </details>}
                     {archived.length > 0 && (
                       <button
                         className="archived-toggle"
@@ -1554,7 +1568,12 @@ function App() {
               {state.skills?.length ? state.skills.length : ""}
             </span>
           </button>
-          <button className="sidebar-action" onClick={() => setModal("reports")}>
+          <button className="sidebar-action" onClick={() => {setAutomationDraft(null);setModal("automations")}}>
+            <Icon name="clock" />
+            <span>Automations</span>
+            <span className="connection-count">{state.automations?.unread || (state.automations?.enabled === false ? "Paused" : "")}</span>
+          </button>
+          <button className="sidebar-action" onClick={() => {setReportId(null);setModal("reports")}}>
             <Icon name="activity" />
             <span>Failure reports</span>
             <span className="connection-count">
@@ -2273,8 +2292,13 @@ function App() {
           onClose={() => setModal(null)}
         />
       )}
+      {modal === "automations" && (
+        <Automations state={state} draft={automationDraft} close={()=>setModal(null)}
+          openChat={async id=>{await openChat(id);setModal(null)}}
+          reports={id=>{setReportId(id);setModal("reports")}} />
+      )}
       {modal === "reports" && (
-        <ReportsModal
+        <ReportsModal initialId={reportId}
           onOpenChat={async (id) => {
             await openChat(id);
             setModal(null);

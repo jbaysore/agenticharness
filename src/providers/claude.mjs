@@ -792,6 +792,8 @@ export async function runClaude(
       // Ask mode has no native permission mode. The allowlist removes write
       // tools, and canUseTool denies anything that is still requested.
       ...(ctx.mode === "ask" && { tools: CLAUDE_ASK_TOOLS }),
+      ...(ctx.automation && {disallowedTools:["Agent","Task","CronCreate","CronDelete"]}),
+      ...(ctx.automation?.memoryOnly && {tools:[]}),
       model: ctx.model,
       effort: ctx.effort || undefined,
       resume: ctx.session?.id,

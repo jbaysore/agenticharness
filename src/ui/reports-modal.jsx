@@ -146,9 +146,9 @@ function Result({ report, onOpenChat }) {
   );
 }
 
-export function ReportsModal({ onOpenChat, onChanged, onClose }) {
+export function ReportsModal({ initialId, onOpenChat, onChanged, onClose }) {
   const [list, setList] = useState(null),
-    [selected, setSelected] = useState(null),
+    [selected, setSelected] = useState(initialId ?? null),
     [report, setReport] = useState(null),
     [notice, setNotice] = useState(null);
   const load = async (id = selected) => {
@@ -198,7 +198,7 @@ export function ReportsModal({ onOpenChat, onChanged, onClose }) {
         wrong: denials, failed or repeated commands and checks, your corrections
         and stops, and interrupted turns or Goals. That reading costs no usage.
         One pass on a low-cost worker then groups them into causes with a
-        proposed fix for each, and it runs only when you choose to. A report
+        proposed fix for each, and you can run it manually or schedule it in Automations. A report
         changes nothing by itself.
       </p>
       <div className="skill-actions">

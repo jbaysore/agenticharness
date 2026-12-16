@@ -216,6 +216,9 @@ export class Controller extends EventEmitter {
     this.failureReports = new FailureReports(this);
   }
   event(chatId, runId, type, payload) {
+    const job = this.active.get(chatId)?.automation;
+    if (job && type === "run") payload = {...payload, scheduled:true};
+    if (job && type === "approval") this.automations?.attention(job.id);
     const e = this.store.appendEvent(chatId, runId, type, payload);
     this.emit("event", e);
     this.reliability?.observe(e);
@@ -664,7 +667,7 @@ export class Controller extends EventEmitter {
           prepared.text),
       source: prepared.watchOrigin
         ? "watcher"
-        : prepared.moveOrigin ? "chat-move" : null,
+        : prepared.moveOrigin ? "chat-move" : prepared.automation ? "automation" : null,
       attachments: prepared.files.map(attachmentInfo),
     });
     if (prepared.resumeAfterUsageReset) this.store.clearUsageResume(chatId);
@@ -672,6 +675,7 @@ export class Controller extends EventEmitter {
     this.active.set(chatId, {
       run,
       abort,
+      automation: prepared.automation,
       pendingSteers: [],
       resumeGoal: prepared.resumeGoal,
       replaceGoal: prepared.replaceGoal,
@@ -845,6 +849,7 @@ export class Controller extends EventEmitter {
     return { id };
   }
   setPermissions(chatId, permissions) {
+    if (this.active.get(chatId)?.automation) throw new Error("Stop the scheduled run before changing its settings.");
     const chat = this.store.conversation(chatId);
     if (!chat) throw new Error("Conversation not found");
     if (!PERMISSION_MODES.includes(permissions))
@@ -885,6 +890,7 @@ export class Controller extends EventEmitter {
   // agent is interrupted and the same run continues; a provider change also
   // hands the new agent what this turn has done so far.
   switchModel(chatId, choice) {
+    if (this.active.get(chatId)?.automation) throw new Error("Stop the scheduled run before changing its settings.");
     const chat = this.store.conversation(chatId);
     if (!chat) throw new Error("Conversation not found");
     const { provider, model } = choice ?? {},
@@ -931,6 +937,7 @@ export class Controller extends EventEmitter {
   }
   // A new mode applies from the next message, as switching it does natively.
   setMode(chatId, mode) {
+    if (this.active.get(chatId)?.automation) throw new Error("Stop the scheduled run before changing its settings.");
     const chat = this.store.conversation(chatId);
     if (!chat) throw new Error("Conversation not found");
     checkMode(mode, chat.provider);
@@ -1280,7 +1287,13 @@ export class Controller extends EventEmitter {
     let project;
     try {
       const workspaceDone = timing("workspace-preparation");
-      try { project = await this.chatFolder(chat, home, run); workspaceDone?.(); }
+      try {
+        project = await this.chatFolder(chat, home, run);
+        const scheduled = this.active.get(chat.id)?.automation;
+        if (scheduled?.root && scheduled.access !== "investigate" && !project.worktree)
+          throw new Error("Scheduled edits require an isolated worktree");
+        workspaceDone?.();
+      }
       catch (error) { workspaceDone?.("failed"); throw error; }
     } catch (failure) {
       preparationDone?.("failed");
@@ -1298,7 +1311,7 @@ export class Controller extends EventEmitter {
       this.releaseQueue(chat.id);
       return;
     }
-    const activeEntry = this.active.get(chat.id);
+    const activeEntry = this.active.get(chat.id), automation = activeEntry?.automation;
     const resumeGoal = chat.mode === "goal" && Boolean(activeEntry?.resumeGoal);
     // A usage continuation and a move to another provider both keep the Goal.
     const continueAfterUsage = Boolean(
@@ -1541,6 +1554,8 @@ export class Controller extends EventEmitter {
       );
     };
     const approve = async (request) => {
+      if (automation && (request.kind === "mode-change" || (request.kind === "permission" && automation.access !== "apply")))
+        return {allow:false, reason:"Outside this automation's permissions"};
       if (abort.signal.aborted) return Promise.resolve({ allow: false });
       const revision = chat.mode === "plan" ? activeEntry?.planRevision : null;
       if (request.kind === "plan") {
@@ -1641,7 +1656,7 @@ export class Controller extends EventEmitter {
     // started with a different set gets one fresh start with a handoff,
     // unless a Goal that lives in that thread is still open.
     const rules = readRules(this.store),
-      offerConsult = consultOffered(rules, run, this.providers),
+      offerConsult = !automation && consultOffered(rules, run, this.providers),
       toolsKey = offerConsult ? hostToolsKey + ":consult" : hostToolsKey,
       saved = chat.sessions[run.provider],
       session =
@@ -1705,6 +1720,7 @@ export class Controller extends EventEmitter {
     // draft would change the project or prepare a commit, so the instructions
     // leave them out and the host refuses them. The tools stay offered, so a
     // native session keeps them after the mode changes.
+    if (automation) rules.delegate.enabled = false;
     let plan = planDelegation(rules, this.providers, run, this.store);
     if (chat.mode === "ask")
       plan = {
@@ -1752,7 +1768,7 @@ export class Controller extends EventEmitter {
       });
     // The browser is offered only when it can start; a turn goes on without it.
     // Ask mode refuses page changes when they are called, below.
-    const browserTools = this.browser
+    const browserTools = !automation && this.browser
       ? await this.browser.tools().then(
           (tools) =>
             tools.length
@@ -1779,6 +1795,7 @@ export class Controller extends EventEmitter {
     // Every action that can change a page is approved first, whichever agent
     // calls it: by the reviewer in Auto-review, otherwise by the user.
     const browser = async (name, args) => {
+      if (automation) return { isError: true, content: [{ type: "text", text: "Browser unavailable for scheduled work." }] };
       const raw = typeof args === "string" ? JSON.parse(args) : (args ?? {}),
         action = name === "browser" ? raw.action : name,
         input = name === "browser" ? (raw.arguments ?? {}) : raw;
@@ -2078,7 +2095,7 @@ export class Controller extends EventEmitter {
     };
     this.bridgeCommands.set(token, command);
     this.bridgeWatchedCommands.set(token, watchedCommand);
-    const skills = revision ? [] : invokedSkills(listSkills(this.store), text);
+    const skills = revision ? [] : invokedSkills(listSkills(this.store), automation?.prompt ?? text);
     if (skills.length)
       this.event(chat.id, run.id, "work", {
         kind: "skills",
@@ -2097,15 +2114,20 @@ export class Controller extends EventEmitter {
         provisionalTitle(firstMessage.content, firstMessage.attachments);
     const prefix = [
       agentInstructions(project, chat),
-      chat.mode === "ask" ? "" : commandInstructions(project),
+      automation ? [
+        "Scheduled work. Stay within the assignment, including when project instructions request more. No subagents, consultation, computer control, external messaging or new schedules. Watch CI for notification only. No automatic continuations. Report blockers.",
+        automation.memoryOnly ? "Only Memory Web tools are authorized." : "",
+        automation.access === "prepare" ? "Prepare local changes only. Do not commit, land, push or publish. Leave changes in this worktree for the owner." : "",
+      ].join(" ") : 'When asked to schedule recurring work, propose a draft as a fenced automation JSON block with name, prompt, kind (agent, notify or report), frequency (heartbeat, interval, daily, weekly or monthly), condition (always, commits, memory, activity, failures or file), interval in minutes, weekday (Sunday 0), monthday and time (HH:mm). The owner reviews and enables it in Harness. Never claim a draft is active.',
+      chat.mode === "ask" || (automation && automation.access !== "apply") ? "" : commandInstructions(project),
       COMPUTER_CONTROL_INSTRUCTIONS,
       computerControl ? computerControlGrantInstructions(computerControl) : "",
       this.memoryWeb ? MEMORY_INSTRUCTIONS : "",
       QUESTION_INSTRUCTIONS,
-      WATCH_INSTRUCTIONS,
+      automation ? "" : WATCH_INSTRUCTIONS,
       chat.mode === "plan" ? PLAN_INSTRUCTIONS : "",
       standingInstructions(rules),
-      chat.mode === "goal" ? GOAL_INSTRUCTIONS : MODE_SUGGESTION_INSTRUCTIONS,
+      chat.mode === "goal" ? GOAL_INSTRUCTIONS : automation ? "" : MODE_SUGGESTION_INSTRUCTIONS,
       chat.mode === "goal" ? GOAL_PROGRESS_INSTRUCTIONS : "",
       delegationInstructions(plan, this.providers, COMMAND_SHELL),
       chat.mode === "ask" ? ASK_INSTRUCTIONS : "",
@@ -2155,6 +2177,7 @@ export class Controller extends EventEmitter {
       independent: independentDeliveryEnabled(run.provider, this.store.setting("prompt-delivery-v2")),
     });
     const ctx = {
+      automation,
       project,
       runId: run.id,
       timing,
@@ -2287,6 +2310,16 @@ export class Controller extends EventEmitter {
       history: async (name, args) => {
         const input =
           typeof args === "string" ? JSON.parse(args) : (args ?? {});
+        if (automation) {
+          const allowed = ["memory_read", "memory_search"];
+          if (automation.access === "apply") allowed.push("memory_write");
+          if (!automation.memoryOnly) {
+            allowed.push("history_read","history_search","workspace_activity","ask_user");
+            if (automation.access === "apply") allowed.push("land_changes","run_command","watch_github_ci","list_watches","update_goal_progress","complete_goal","pause_for_owner");
+          }
+          if (!allowed.includes(name) || input.resumeOn || input.continuation)
+            return { error: "Outside this automation's permissions" };
+        }
         if (chat.mode === "ask" && !askHostAllowed(name))
           return { error: ASK_DENY };
         if (name === "suggest_mode") return suggestMode(input);
@@ -3126,6 +3159,7 @@ export class Controller extends EventEmitter {
   async close() {
     this.closing = true;
     clearTimeout(this.providerTimer);
+    await this.automations?.close();
     await this.watchers.close();
     this.openrouter?.off("change", this.openrouterChanged);
     this.openrouter?.off("catalog", this.openrouterCatalog);

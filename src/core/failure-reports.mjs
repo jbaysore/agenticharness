@@ -211,6 +211,7 @@ export class FailureReports {
     const { task } = reportMaterial(signatures);
     const limit = new AbortController(),
       timer = setTimeout(() => limit.abort(), this.passTimeoutMs);
+    this.cancelPass = () => limit.abort();
     this.active = this.controller.workers[worker.provider]({
       cwd:
         this.store.path === ":memory:"
@@ -243,6 +244,7 @@ export class FailureReports {
         }),
       )
       .finally(() => {
+        this.cancelPass = null;
         clearTimeout(timer);
         this.active = null;
       });

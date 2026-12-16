@@ -18,7 +18,7 @@ import { coveredFrom, nextUncovered, setupEventKinds } from "./event-kinds.mjs";
 
 const historyScopes = ["none", "project", "all"];
 // A chat's newest run is its only possible active one: createRun refuses a second.
-const summary = `SELECT c.*, (SELECT scratch FROM projects WHERE id=c.project_id) AS directoryless, l.status AS last_status, l.ended_at AS last_ended_at, l.error AS last_error,
+const summary = `SELECT c.*, (SELECT m.source FROM messages m WHERE m.conversation_id=c.id ORDER BY m.created_at, m.rowid LIMIT 1) AS origin_source, (SELECT scratch FROM projects WHERE id=c.project_id) AS directoryless, l.status AS last_status, l.ended_at AS last_ended_at, l.error AS last_error,
   COALESCE((SELECT r.provider FROM runs r WHERE r.id=c.usage_stopped_run_id),
     (SELECT r.provider FROM runs r WHERE r.conversation_id=c.id AND c.usage_stopped_at IS NOT NULL AND r.error=c.usage_stopped_reason ORDER BY r.created_at DESC,r.rowid DESC LIMIT 1)) AS usage_stopped_provider,
   (SELECT count(*) FROM approvals a WHERE a.conversation_id=c.id AND a.status='pending') AS pending_approvals,

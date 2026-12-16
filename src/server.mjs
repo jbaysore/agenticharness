@@ -1,3 +1,4 @@
+import { Automations } from "./core/automations.mjs";
 import { createServer } from "node:http";
 import { readFile, mkdir, writeFile, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -309,6 +310,7 @@ export async function createHarness({
           return json(res, 401, { error: "History capability expired" });
         const body = await readJson(req),
           chat = store.conversation(chatId);
+        if (controller.active.get(chatId)?.automation) return json(res, 403, {error:"Automation bridge unavailable"});
         if (chat?.mode === "ask" && !askHostAllowed(body.name))
           return json(res, 403, { error: ASK_DENY });
         if (body.name === "update_goal_progress")
@@ -518,6 +520,7 @@ export async function createHarness({
             delegation: delegationStats(store),
             skills: listSkills(store),
             failureReports: controller.failureReports.summary(),
+            automations: controller.automations.summary(),
             selfRestart: selfRestart?.status() ?? null,
             selfRestartUnavailable,
           });
@@ -537,6 +540,10 @@ export async function createHarness({
               : saveRules(store, input, controller.providers);
           controller.event(null, null, "rules", {});
           return json(res, 200, describeRules(rules, controller.providers));
+        }
+        if (path === "/api/automations") {
+          if (method === "GET") return json(res, 200, controller.automations.snapshot());
+          if (method === "POST") return json(res, 200, controller.automations.change(await readJson(req)));
         }
         if (path === "/api/failure-reports") {
           if (method === "GET") return json(res, 200, controller.failureReports.list());
@@ -1208,6 +1215,7 @@ export async function createHarness({
     memoryWeb: enableMemoryWeb ? new MemoryWeb() : null,
     watcherOptions,
   });
+  controller.automations = new Automations(controller, chatProject);
   if (startProviders) controller.watchers.start();
   controller.memoryWeb?.startMaintenance();
   controller.providers = [await openrouter.inspect()];
@@ -1325,7 +1333,7 @@ export async function createHarness({
     }
   }
   ready = true;
-  if (startProviders) controller.refreshProviders().catch(() => {});
+  if (startProviders) controller.refreshProviders().catch(() => {}).finally(() => controller.automations.start());
   store.startEventIndexing({ log: (line) => console.log(line) });
   return {
     server,

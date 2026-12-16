@@ -85,6 +85,8 @@ export function createTurnSound() {
       };
     },
     completed(event) {
+      if (event.payload?.scheduled) return;
+      if (enabled && event.type === "automations" && event.payload?.ping) return chime();
       if (
         enabled &&
         event.type === "run" &&

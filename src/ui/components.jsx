@@ -29,6 +29,7 @@ const paths = {
   terminal: "m5 7 5 5-5 5m8 0h6",
   review: "M8 4H4v16h4M16 4h4v16h-4M9 8h6M9 12h6M9 16h6",
   file: "M6 3h8l4 4v14H6V3Zm8 0v5h5",
+  clock: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2",
   activity: "M2 12h5l3-8 4 16 3-8h5",
   settings:
     "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2",

@@ -1,3 +1,4 @@
+import { AutomationDraft } from "./automations.jsx";
 import React, { useState, useEffect, useRef, useImperativeHandle } from "react";
 import { flushSync } from "react-dom";
 import { api } from "./api.mjs";
@@ -142,6 +143,7 @@ function ConversationView({ chat, onOpenWork, watchCards }) {
                 id={message === first ? undefined : message.id}
               >
                 <Markdown text={reply} />
+                {!active && <AutomationDraft reply={reply} chat={chat} />}
                 <IssueButton chatId={chat.id} messageId={message.id} menu />
               </div>
             )}

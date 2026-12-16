@@ -781,7 +781,8 @@ export async function runCodex(ctx, { open = openCodex, setupTimeoutMs = 180_000
       model: ctx.model,
       modelProvider: "openai",
       serviceTier: "default",
-      ...codexExecutionPolicy(ctx.mode, ctx.permissions),
+      ...codexExecutionPolicy(ctx.automation?.memoryOnly ? "ask" : ctx.mode, ctx.permissions),
+      ...(ctx.automation?.access === "prepare" && {approvalPolicy:"never"}),
       developerInstructions: goal
         ? [ctx.instructions, ctx.addendum, ctx.handoff,
             fullGoalObjective && (fullGoalObjective !== ctx.text || fullGoalObjective.length > 4000)
@@ -792,6 +793,7 @@ export async function runCodex(ctx, { open = openCodex, setupTimeoutMs = 180_000
         model_provider: "openai",
         forced_login_method: "chatgpt",
         service_tier: "default",
+        ...(ctx.automation && { "features.multi_agent": false }),
       },
       dynamicTools: (ctx.tools ?? historyTools).map((t) => ({
         type: "function",
