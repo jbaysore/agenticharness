@@ -199,11 +199,19 @@ export function mineFailures(db, { fromEvent = 0, toEvent } = {}) {
       continue;
     }
     const label = p.status === "refused" ? p.item.description : p.reason;
-    found.add("consult", p.status + ":" + normalize(label, 8),
-      "Consult " + p.status + " (" + label + ")", {
-        ...row, eventId: row.id, at: row.createdAt,
-        excerpt: [p.item.title, p.item.description, p.item.text].filter(Boolean).join(" "),
-      });
+    found.add(
+      "consult",
+      p.status + ":" + normalize(label, 8),
+      "Consult " + p.status + " (" + label + ")",
+      {
+        ...row,
+        eventId: row.id,
+        at: row.createdAt,
+        excerpt: [p.item.title, p.item.description, p.item.text]
+          .filter(Boolean)
+          .join(" "),
+      },
+    );
   }
 
   // Denials: the auto-reviewer, Goal mode and the owner declining an action.

@@ -22,7 +22,7 @@ const MAX_FILES = 20,
 const OWNER_ASK =
   /\b(?:second opinion please|consult (?:with |the )?(?:codex|claude|gpt|other (?:provider|model|agent))|use (?:the )?consult\b|(?:get|want|need|seek|ask for|give me|have) (?:a )?second opinion|ask (?:codex|claude|gpt|the other (?:provider|model|agent))|(?:codex|claude)(?:'s)? (?:opinion|view|take))\b/i;
 const NEGATED =
-  /\b(?:don['’]?t|do not|never|without|no|avoid|stop)\b[^.!?\n]{0,60}\b(?:ask|consult|second opinion)\b/i;
+  /\b(?:don['’]?t|do not|never|without|no|avoid|stop)\b[^.!?\n]{0,60}\b(?:ask (?:codex|claude|gpt|the other (?:provider|model|agent))|consult|second opinion)\b/i;
 
 const text = { type: "string" };
 export const consultTool = {
@@ -118,6 +118,11 @@ export class Consultant {
       );
     const owner = this.ownerMessages();
     const latest = owner.at(-1) ?? "";
+    if (NEGATED.test(latest))
+      return this.refuse(
+        "The latest message appears to decline a second opinion.",
+        "Continue on your own.",
+      );
     if (reason === "stuck") {
       if (tried.length < 2)
         return this.refuse(
@@ -125,7 +130,7 @@ export class Consultant {
           "List the two approaches you tried and what happened with each, or keep working. consult is for when two different approaches have failed.",
         );
     } else if (reason === "owner_asked") {
-      if (!OWNER_ASK.test(latest) || NEGATED.test(latest))
+      if (!OWNER_ASK.test(latest))
         return this.refuse(
           "The user's latest message does not ask for a second opinion.",
           "Use consult only when the user asks for it, or with reason stuck after two different approaches have failed.",
@@ -137,20 +142,6 @@ export class Consultant {
       );
 
     const provider = otherProvider(this.run.provider);
-    let consultant;
-    try {
-      consultant = reviewer(
-        readRules(this.controller.store),
-        this.run,
-        this.controller.providers,
-      );
-    } catch (error) {
-      return this.refuse(
-        error.message,
-        "Continue on your own; the other provider cannot answer now.",
-      );
-    }
-
     const root = this.project.path;
     let diff = "";
     if (args.include_diff === true) {
@@ -223,6 +214,19 @@ export class Consultant {
         "Already consulted this turn.",
         "Continue on your own.",
       );
+    const rules = readRules(this.controller.store);
+    if (!rules.consult.enabled)
+      return this.refuse("Consult is disabled.", "Continue on your own.");
+    let consultant;
+    try {
+      consultant = reviewer(rules, this.run, this.controller.providers);
+    } catch (error) {
+      return this.refuse(
+        error.message,
+        "Continue on your own; the other provider cannot answer now.",
+      );
+    }
+
     this.turn.consultUsed = true;
     this.note(
       "running",

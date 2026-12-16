@@ -40,11 +40,12 @@ function fixture(t, provider) {
     tools = [],
     results = [];
   let count = 0;
-  const send = async (text, requests) => {
+  const send = async (text, requests, beforeCall) => {
     controller.runners[provider] = async (ctx) => {
       tools.push(ctx.tools.map((t) => t.name));
       ctx.saveSession({ id: "fixture" });
       ctx.promptAccepted();
+      beforeCall?.();
       results.push(
         ...(await Promise.all(
           requests.map((input) => ctx.history("consult", input)),
@@ -156,6 +157,30 @@ for (const provider of ["claude", "codex"])
       assert.equal(calls.length, 2);
     },
   );
+
+test("two failed attempts cannot override an explicit refusal", async (t) => {
+  const { send, enable, calls, results } = fixture(t, "claude");
+  enable();
+  const stuck = { ...args, reason: "stuck", tried: ["A failed", "B failed"] };
+  await send("Do not ask Codex.", [stuck]);
+  assert.equal(calls.length, 0);
+  assert.equal(results[0].refused, true);
+  await send("Don't ask me about implementation details.", [stuck]);
+  assert.equal(calls.length, 1);
+});
+
+test("turning consult off takes effect even when the tool was offered", async (t) => {
+  const { send, enable, calls, results, store, controller } = fixture(
+    t,
+    "codex",
+  );
+  enable();
+  await send("Ask Claude", [args], () => {
+    saveRules(store, { consult: { enabled: false } }, controller.providers);
+  });
+  assert.equal(calls.length, 0);
+  assert.equal(results[0].refused, true);
+});
 
 test("Claude consultant gets only bounded repository reads and plain text output", async () => {
   const result = await runClaudeWorker(

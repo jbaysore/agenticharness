@@ -414,8 +414,8 @@ export function RulesModal({ rules, providers, delegation, onSaved, onClose }) {
             or after two different approaches fail. The other provider uses its
             Independent plan review model and subscription usage. It can read
             your first and latest messages, the question, summary and selected
-            files or diff. It can search the repository. It cannot edit files
-            or run commands.
+            files or diff. It can search the repository. It cannot edit files or
+            run commands.
           </p>
         </section>
         <section className="connection">
