@@ -376,6 +376,16 @@ reviewer choices apply to the next review, even during an active turn.
   Existing model choices carry over to both review types; their settings can
   then be changed independently. Saving in Connections & usage preserves your
   standing instructions and delegation rules.
+- **Ask the other provider for a second opinion** is off by default. When
+  enabled, Claude can ask Codex and vice versa once per turn. Ask directly
+  (for example, “Ask Codex about this fix”) or let the agent consult after
+  reporting two different failed approaches. The other provider uses its
+  independent plan review model and included usage. It gets your first and
+  latest messages, the agent’s question and summary, and any selected files
+  or tracked diff. It can make up to 16 repository reads or searches and
+  cannot run commands or edit files. Expand the chat card for the answer.
+  Refusals leave the turn’s allowance intact. A usage stop ends the consult
+  without a fallback. Failure reports show how the tool was used.
 - **Hand off work to a cheaper model** lets a chat give certain kinds of work to
   a worker model you choose instead of doing them on its own model. Pick the
   worker, optionally a fallback worker, tick the kinds of work you allow, and

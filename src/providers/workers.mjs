@@ -5,8 +5,10 @@
 //   edit:   may read the project and change exactly one named file
 //   review: returns a decision from supplied context, with execution disabled
 //   plan-review: advises the user on one plan, with read-only file tools
+//   consult: a second opinion for a chat, reading the project as it needs
 import { resolve } from "node:path";
-import { query } from "@anthropic-ai/claude-agent-sdk";
+import { z } from "zod";
+import { createSdkMcpServer, tool, query } from "@anthropic-ai/claude-agent-sdk";
 import { AsyncQueue } from "../core/queue.mjs";
 import { claudeUsage, usageDelta } from "../core/context.mjs";
 import { checkCodexBilling } from "../security/billing.mjs";
@@ -17,6 +19,7 @@ import {
 } from "../security/claude-usage.mjs";
 import { checkCodexRoute, openCodex } from "./codex.mjs";
 import { PLAN_REVIEW_PROMPT, PLAN_REVIEW_SCHEMA } from "../core/plan-review.mjs";
+import { CONSULT_PROMPT } from "../core/consult.mjs";
 import { callReadOnlyFile, readOnlyFileTools } from "../core/openrouter-files.mjs";
 import {
   REVIEW_PROMPT,
@@ -27,6 +30,7 @@ import {
 export const workerPrompts = {
   "plan-review": PLAN_REVIEW_PROMPT,
   review: REVIEW_PROMPT,
+  consult: CONSULT_PROMPT,
   inline:
     "You answer one request from another coding agent using only the material in the message. Do not use tools. Quote file content verbatim with its line numbers; never paraphrase code or invent lines. Include whole logical blocks rather than fragments. If the material does not contain the answer, say so plainly. Do not ask questions.",
   search:
@@ -59,8 +63,29 @@ export function allowsCodexChange(changes, cwd, editPath) {
   );
 }
 
+// Both consultants use the same bounded repository tools, with no native
+// shell or filesystem access. Count calls even when they arrive in parallel.
+function consultReader(project, signal) {
+  let remaining = 16;
+  return (name, input) => {
+    if (remaining-- <= 0) throw new Error("Read limit reached. Answer now.");
+    return callReadOnlyFile(project, signal, name, input);
+  };
+}
+
+function claudeConsultServer(read) {
+  return createSdkMcpServer({
+    name: "repo",
+    tools: readOnlyFileTools.map(({ name, description, inputSchema }) =>
+      tool(name, description, z.fromJSONSchema(inputSchema).shape, async (input) => ({
+        content: [{ type: "text", text: JSON.stringify(await read(name, input)) }],
+      })),
+    ),
+  });
+}
+
 export async function runClaudeWorker(
-  { cwd, model, effort, task, signal, mode = "search", editPath },
+  { cwd, model, effort, task, signal, mode = "search", editPath, project = { path: cwd } },
   {
     queryFn = query,
     readAuth = claudeAuth,
@@ -71,6 +96,8 @@ export async function runClaudeWorker(
   } = {},
 ) {
   const reviewing = ["review", "plan-review"].includes(mode),
+    restricted = reviewing || mode === "consult",
+    consultTools = readOnlyFileTools.map((t) => "mcp__repo__" + t.name),
     readTools = ["Read", "Grep", "Glob"],
     schema = mode === "plan-review" ? PLAN_REVIEW_SCHEMA : REVIEW_SCHEMA;
   const input = new AsyncQueue();
@@ -88,15 +115,26 @@ export async function runClaudeWorker(
           "plan-review": readTools,
           inline: [],
           search: ["Read", "Grep", "Glob"],
+          consult: [],
           edit: ["Read", "Edit"],
         }[mode],
         includePartialMessages: false,
         persistSession: false,
-        maxTurns: ["inline", "review"].includes(mode) ? 2 : 40,
-        ...(reviewing && {
-          outputFormat: { type: "json_schema", schema },
+        // A second opinion reads what it needs, but not the whole project.
+        maxTurns: ["inline", "review"].includes(mode)
+          ? 2
+          : mode === "consult"
+            ? 16
+            : 40,
+        ...(restricted && {
+          ...(reviewing && { outputFormat: { type: "json_schema", schema } }),
           permissionMode: "dontAsk",
           mcpServers: {},
+          ...(mode === "consult" && {
+            strictMcpConfig: true,
+            allowedTools: consultTools,
+            mcpServers: { repo: claudeConsultServer(consultReader(project, signal)) },
+          }),
           plugins: [],
           hooks: {},
           settings: { ...options.settings, disableAllHooks: true },
@@ -104,7 +142,9 @@ export async function runClaudeWorker(
         canUseTool: async (name, args) =>
           (mode === "edit" && allowsClaudeTool(name, args, cwd, editPath)) ||
           (reviewing && name === "StructuredOutput") ||
-          (["search", "plan-review"].includes(mode) && readTools.includes(name))
+          (mode === "consult" && consultTools.includes(name)) ||
+          (["search", "plan-review"].includes(mode) &&
+            readTools.includes(name))
             ? { behavior: "allow", updatedInput: args }
             : {
                 behavior: "deny",
@@ -119,7 +159,7 @@ export async function runClaudeWorker(
     checkingQuota = false,
     boundaryError;
   const stop = () =>
-    reviewing ? q.close() : q.interrupt().catch(() => q.close());
+    restricted ? q.close() : q.interrupt().catch(() => q.close());
   signal.addEventListener("abort", stop, { once: true });
   try {
     const auth = await readAuth(),
@@ -133,7 +173,7 @@ export async function runClaudeWorker(
       parent_tool_use_id: null,
       session_id: "",
     });
-    if (reviewing)
+    if (restricted)
       quotaTimer = setInterval(async () => {
         if (checkingQuota) return;
         checkingQuota = true;
@@ -150,11 +190,12 @@ export async function runClaudeWorker(
     for await (const event of q) {
       if (boundaryError) throw boundaryError;
       if (
-        reviewing &&
+        restricted &&
         event.type === "assistant" &&
         event.message?.content?.some(
           (block) =>
-            block.type === "tool_use" && block.name !== "StructuredOutput" &&
+            block.type === "tool_use" && !(reviewing && block.name === "StructuredOutput") &&
+            !(mode === "consult" && consultTools.includes(block.name)) &&
             !(mode === "plan-review" && readTools.includes(block.name)),
         )
       )
@@ -180,7 +221,7 @@ export async function runClaudeWorker(
         throw new Error(
           event.errors?.join("\n") || "The worker ended without an answer",
         );
-      if (reviewing) {
+      if (restricted) {
         const { reason: blocked } = await monitor.read(() => readUsage(q));
         if (blocked) throw new WorkerUnavailable(blocked);
       }
@@ -217,7 +258,11 @@ export async function runCodexWorker(
   { open = openCodex } = {},
 ) {
   const reviewing = ["review", "plan-review"].includes(mode),
-    planReview = mode === "plan-review",
+    restricted = reviewing || mode === "consult",
+    canRead = mode === "plan-review" || mode === "consult",
+    read = mode === "consult"
+      ? consultReader(project, signal)
+      : (name, input) => callReadOnlyFile(project, signal, name, input),
     rpc = await open(cwd, { signal, purpose: mode });
   let threadId,
     turnId,
@@ -249,16 +294,11 @@ export async function runCodexWorker(
   // its one file. Commands and every other request are refused.
   rpc.on("request", async (message) => {
     if (rpc.closed) return;
-    if (planReview && message.method === "item/tool/call") {
+    if (canRead && message.method === "item/tool/call") {
       try {
         let input = message.params?.arguments;
         if (typeof input === "string") input = JSON.parse(input);
-        const output = await callReadOnlyFile(
-          project,
-          signal,
-          message.params?.tool,
-          input,
-        );
+        const output = await read(message.params?.tool, input);
         if (!rpc.closed)
           rpc.respond(message.id, {
             success: true,
@@ -288,7 +328,7 @@ export async function runCodexWorker(
   rpc.on("notification", ({ method, params: p }) => {
     if (p?.threadId && threadId && p.threadId !== threadId) return;
     if (
-      reviewing &&
+      restricted &&
       method === "item/started" &&
       ![
         "agentMessage",
@@ -296,7 +336,7 @@ export async function runCodexWorker(
         "userMessage",
         "contextCompaction",
       ].includes(p.item?.type) &&
-      !(planReview && p.item?.type === "dynamicToolCall" && readOnlyFileTools.some((t) => t.name === p.item.tool))
+      !(canRead && p.item?.type === "dynamicToolCall" && readOnlyFileTools.some((t) => t.name === p.item.tool))
     ) {
       rejectDone(
         new Error(
@@ -345,13 +385,13 @@ export async function runCodexWorker(
         model_provider: "openai",
         forced_login_method: "chatgpt",
         service_tier: "default",
-        ...(reviewing && reviewConfig(config)),
+        ...(restricted && reviewConfig(config)),
       },
       ephemeral: true,
       allowProviderModelFallback: false,
-      ...(reviewing && {
+      ...(restricted && {
         baseInstructions: workerPrompts[mode],
-        dynamicTools: planReview ? readOnlyFileTools.map((t) => ({ type: "function", name: t.name, description: t.description, inputSchema: t.inputSchema })) : [],
+        dynamicTools: canRead ? readOnlyFileTools.map((t) => ({ type: "function", name: t.name, description: t.description, inputSchema: t.inputSchema })) : [],
       }),
     });
     threadId = thread.id;
@@ -362,11 +402,11 @@ export async function runCodexWorker(
         model,
         effort: effort || undefined,
         serviceTierForTurn: "default",
-        ...(reviewing && { outputSchema: planReview ? PLAN_REVIEW_SCHEMA : REVIEW_SCHEMA }),
+        ...(reviewing && { outputSchema: mode === "plan-review" ? PLAN_REVIEW_SCHEMA : REVIEW_SCHEMA }),
         input: [{ type: "text", text: task }],
       })
     ).turn.id;
-    if (reviewing)
+    if (restricted)
       quotaTimer = setInterval(async () => {
         if (finished || checkingQuota || rpc.closed) return;
         checkingQuota = true;
@@ -389,7 +429,7 @@ export async function runCodexWorker(
       throw new Error(
         turn.error?.message ?? "The worker ended without an answer",
       );
-    if (reviewing) {
+    if (restricted) {
       const boundary = checkCodexBilling(
         account,
         await rpc.call("account/rateLimits/read"),

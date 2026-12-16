@@ -522,3 +522,25 @@ test("a revised plan in the same run gets its own review", async (t) => {
   controller.reviewPlan({ chatId: chat.id, runId: run.id, approvalId: revised.id });
   assert.equal(reviewed.length, count);
 });
+
+test("Codex consultant inherits reviewer restrictions without its output schema", async () => {
+  const rpc = new FakeCodex();
+  const job = {
+    cwd: process.cwd(),
+    model: "codex-model",
+    task: "Give advice",
+    mode: "consult",
+    signal: new AbortController().signal,
+  };
+  await runCodexWorker(job, { open: async () => rpc });
+  const thread = rpc.calls.find((c) => c.method === "thread/start").params;
+  assert.equal(thread.config.features.shell_tool, false);
+  assert.equal(thread.sandbox, "read-only");
+  assert.equal(thread.allowProviderModelFallback, false);
+  assert.equal(rpc.calls.find((c) => c.method === "turn/start").params.outputSchema, undefined);
+  assert.equal(rpc.responses.find((r) => r.id === "read").result.success, true);
+  await assert.rejects(
+    runCodexWorker(job, { open: async () => new FakeCodex(true) }),
+    /attempted to use a tool/,
+  );
+});

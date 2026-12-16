@@ -393,6 +393,14 @@ export async function inspectClaude(
 // The delegation tools' inputs, as the SDK wants them. The same tools reach
 // Codex through their JSON schemas in core/delegation.mjs.
 const delegationShapes = {
+  consult: {
+    reason: z.enum(["stuck", "owner_asked"]),
+    question: z.string(),
+    summary: z.string(),
+    tried: z.array(z.string()).optional(),
+    paths: z.array(z.string()).optional(),
+    include_diff: z.boolean().optional(),
+  },
   delegate_read: {
     paths: z.array(z.string()),
     question: z.string(),

@@ -60,12 +60,14 @@ test("nothing is chosen until the user chooses, and a saved choice is kept", () 
       codex: null, claude: null, primaryProvider: "codex", fallbackEnabled: true,
       plan: { primaryProvider: "independent", fallbackEnabled: true, codex: null, claude: null },
     },
+    consult: { enabled: false },
     delegate: { enabled: false, actions: allActions, workers: [] },
   });
   const saved = saveRules(
     store,
     {
       instructions: "Prefer small diffs.",
+      consult: { enabled: true },
       delegate: {
         enabled: true,
         workers: [haiku, { ...mini, extra: 1 }],
@@ -75,6 +77,7 @@ test("nothing is chosen until the user chooses, and a saved choice is kept", () 
     },
     providers(),
   );
+  assert.equal(saved.consult.enabled, true);
   assert.deepEqual(saved.delegate.workers, [haiku, mini]);
   assert.deepEqual(saved.delegate.actions, { ...allActions, edit: false });
   assert.deepEqual(readRules(store), saved);

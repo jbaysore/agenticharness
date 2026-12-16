@@ -4,7 +4,7 @@
 // counted signatures with a few examples each.
 import { commandEvidence } from "./reliability.mjs";
 import { tokensOf } from "./delegation.mjs";
-import { GOAL_RESUME_TEXT } from "./modes.mjs";
+import { harnessPrompt } from "./modes.mjs";
 import { DETECTORS } from "./failure-detectors.mjs";
 
 export { DETECTORS };
@@ -25,12 +25,6 @@ const SEARCHES = new Set(["rg", "grep", "findstr", "select-string"]);
 // "Don't" counts unless it is the owner being unsure ("I don't know").
 const CORRECTION =
   /^(no\b|nope\b|wrong\b|stop\b|wait\b)|\b(?:don'?t|do not)\b(?!\s+(?:really\s+|actually\s+)?(?:know|understand|think|mind|care|love|see a reason)\b)|\b(why did you|why are you|that'?s not|that is not|not what i|you didn'?t|you forgot|you missed|undo|revert|instead)\b/i;
-// Messages Harness itself sends on the user's behalf (Goal resumes, usage
-// continuations). Their "do not repeat completed work" is not a correction.
-const HARNESS_PROMPT =
-  /^(?:Included usage (?:ran out on|has reset)\b|The paused goal moves from )/;
-const harnessPrompt = (text) =>
-  text.startsWith(GOAL_RESUME_TEXT) || HARNESS_PROMPT.test(text);
 
 const clip = (text, n = EXCERPT) => {
   const flat = String(text ?? "")
@@ -195,6 +189,22 @@ export function mineFailures(db, { fromEvent = 0, toEvent } = {}) {
     "SELECT content FROM messages WHERE run_id=? AND role='user' ORDER BY created_at LIMIT 1",
   );
   const prompt = (runId) => (runId ? (promptOf.get(runId)?.content ?? "") : "");
+
+  // Count each call once. A completed second opinion is context, not a failure.
+  for (const row of work(["consult"])) {
+    const p = parse(row.payload);
+    if (!p?.item || p.status === "running") continue;
+    if (p.status === "failed" && ENVIRONMENT.test(p.item.description)) {
+      found.env("consult-usage", p.item.description);
+      continue;
+    }
+    const label = p.status === "refused" ? p.item.description : p.reason;
+    found.add("consult", p.status + ":" + normalize(label, 8),
+      "Consult " + p.status + " (" + label + ")", {
+        ...row, eventId: row.id, at: row.createdAt,
+        excerpt: [p.item.title, p.item.description, p.item.text].filter(Boolean).join(" "),
+      });
+  }
 
   // Denials: the auto-reviewer, Goal mode and the owner declining an action.
   for (const row of work(["permission-review", "goal-declined"])) {
@@ -485,7 +495,7 @@ export function mineFailures(db, { fromEvent = 0, toEvent } = {}) {
   };
 }
 
-export const REPORT_PROMPT = `You are doing error analysis on the history of a coding-agent workspace. Below are failure signatures the host found, each with an id, a category, how often it happened and up to three example excerpts. Group the signatures into a failure taxonomy: each group is a set of signatures that share one underlying cause. Base causes on what the excerpts show and do not invent any. Leave out a signature that fits no group. For each group give a short name, one or two sentences on the cause, and one concrete proposed fix to the workspace, its agent instructions or the owner's workflow. Reply with JSON only, with no prose and no code fence, in this shape: {"groups":[{"name":"","description":"","signatures":["S1"],"fix":""}]}`;
+export const REPORT_PROMPT = `You are doing error analysis on the history of a coding-agent workspace. Below are failure signatures the host found, each with an id, a category, how often it happened and up to three example excerpts. Group the signatures into a failure taxonomy: each group is a set of signatures that share one underlying cause. A completed second opinion is context only. Omit it unless the excerpt shows misuse. Base causes on what the excerpts show and do not invent any. Leave out a signature that fits no group. For each group give a short name, one or two sentences on the cause, and one concrete proposed fix to the workspace, its agent instructions or the owner's workflow. Reply with JSON only, with no prose and no code fence, in this shape: {"groups":[{"name":"","description":"","signatures":["S1"],"fix":""}]}`;
 
 // The signatures that fit the budget, most frequent first, as model material.
 export function reportMaterial(signatures, budget = REPORT_BUDGET) {

@@ -218,6 +218,14 @@ export function applyWork(steps, p, after = null, sourceEventId = null) {
           ? "running"
           : ["deny", "cancelled"].includes(p.status) ? "failed" : "ok",
     };
+  } else if (p.kind === "consult") {
+    step = {
+      id: p.status === "refused" ? "consult-refused:" + sourceEventId : "consult",
+      verb: "other",
+      target: p.item.title,
+      consult: p.item,
+      status: p.status === "running" ? "running" : p.status === "done" ? "ok" : "failed",
+    };
   } else if (p.kind === "plan-review") {
     step = {
       id: "plan-review:" + p.item.id,

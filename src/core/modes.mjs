@@ -35,6 +35,13 @@ export const GOAL_INSTRUCTIONS = `Goal mode: stay in Goal until the objective is
 // The message a resumed Goal's turn starts with when the user adds none.
 export const GOAL_RESUME_TEXT =
   "Resume the paused goal. Pick up from this session's saved progress and do not repeat completed work.";
+// Messages Harness itself sends on the user's behalf (Goal resumes, usage
+// continuations). They are stored as user messages, but the user wrote none
+// of them: they are never a correction or a request from the user.
+const HARNESS_PROMPT =
+  /^(?:Included usage (?:ran out on|has reset)\b|The paused goal moves from )/;
+export const harnessPrompt = (text) =>
+  text.startsWith(GOAL_RESUME_TEXT) || HARNESS_PROMPT.test(text);
 
 // The user message stored when a usage stop continues on another provider.
 // The host still attaches the usual transcript handoff.
@@ -120,6 +127,7 @@ const ASK_HOST_TOOLS = new Set([
   "rename_chat",
   "suggest_mode",
   "ask_user",
+  "consult",
   "delegate_read",
   "delegate_locate",
   "watch_github_ci",

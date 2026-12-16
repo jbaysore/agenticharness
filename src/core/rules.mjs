@@ -64,6 +64,7 @@ export function readRules(store) {
           effort: typeof w.effort === "string" && w.effort ? w.effort : null,
         })),
     },
+    consult: { enabled: saved.consult?.enabled === true },
   };
 }
 
@@ -118,6 +119,7 @@ export function saveRules(store, input, providers) {
       actions: actionsFrom(input.delegate?.actions),
       workers,
     },
+    consult: { enabled: input.consult?.enabled === true },
   };
   store.setting(RULES_KEY, rules);
   return rules;

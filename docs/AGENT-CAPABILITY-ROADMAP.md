@@ -22,7 +22,7 @@ not a specification.
 | 1   | Transcript mining report                      | Done    | none                         |
 | 2   | Skill-writer skill                            | Done    | none                         |
 | 3   | Gardening skills (docs, code, Memory Web)     | Done    | 6 adds scheduling            |
-| 4   | `consult` tool: ask the other provider        | Planned | 1 helps tune it              |
+| 4   | `consult` tool: ask the other provider        | Done    | 1 helps tune it              |
 | 5   | Project invariant checks with fix-it messages | Planned | 1 helps find them            |
 | 6   | Heartbeat and recurring schedules             | Planned | none                         |
 | 7   | Fixed context cost audit                      | Explore | none                         |
@@ -77,34 +77,18 @@ the slash. Run a command alone or add a focus, such as `/garden-docs setup`.
 Each run considers at most 20 candidates without delegation, reports checks
 and deferred leads, and can finish without edits. Runs are manual until item 6.
 
-## Planned
-
 ### 4. `consult` tool: ask the other provider
 
-Why: Amp gives its main agent a read-only "oracle" on a different model to
-consult when stuck; a different model fills its context differently. Harness
-already runs Codex and Claude and already has reviewer settings and a
-cost-measured delegation design (src/core/delegation.mjs, delegator.mjs,
-rules.mjs). The owner's concern: make sure agents use it properly.
+Implemented. Enable second opinions in Agent rules (off by default). Claude
+and Codex can ask each other once per turn on request or after reporting
+two different failed approaches. There is no daily cap. The other provider
+uses its Independent plan review model with subscription usage only.
+The consultant receives task context, selected files and an optional tracked
+diff. It can make up to 16 read-only repository calls. Expand the chat card
+for the question and answer. Failure reports group consultations by outcome
+and reason. A successful consultation alone is no indication of failure.
 
-Brief:
-
-> Scope a Harness host tool, consult, that lets an agent ask a read-only
-> question of the other subscription provider (Claude asks Codex and vice
-> versa). Read docs/AGENT-CAPABILITY-ROADMAP.md ("How each item starts" and
-> item 4) first; plan with the owner before implementing. Starting idea: reuse
-> the reviewer provider/model settings and the delegation patterns in
-> src/core/delegator.mjs; the consultant gets the question, the files or diff
-> the agent names and a short task summary, and cannot edit. Proper use should
-> be enforced rather than hoped for: an Agent rules toggle (off by default),
-> per-turn and per-day caps the host enforces, a tool description that names
-> when to use it (stuck after two failed approaches, before a hard-to-reverse
-> architecture choice, before claiming a large change is complete) and when not
-> to, and a recorded event per call, with a matching detector in
-> src/core/failure-mining.mjs so failure reports (item 1) can show how it was
-> used. Subscription only; stop on usage limits. Settle with the owner: the
-> situations they want it used in, the caps, and how they want to see that it
-> was used.
+## Planned
 
 ### 5. Project invariant checks with fix-it messages
 

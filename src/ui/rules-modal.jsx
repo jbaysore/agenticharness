@@ -325,6 +325,7 @@ export function ReviewerSettingsForm({ rules, providers, onSaved }) {
 export function RulesModal({ rules, providers, delegation, onSaved, onClose }) {
   const [instructions, setInstructions] = useState(rules.instructions),
     [review, setReview] = useState(() => reviewSettings(rules.review)),
+    [consult, setConsult] = useState(rules.consult?.enabled ?? false),
     [enabled, setEnabled] = useState(rules.delegate.enabled),
     [primary, setPrimary] = useState(rules.delegate.workers[0] ?? null),
     [fallback, setFallback] = useState(rules.delegate.workers[1] ?? null),
@@ -341,6 +342,7 @@ export function RulesModal({ rules, providers, delegation, onSaved, onClose }) {
         {
           instructions,
           review,
+          consult: { enabled: consult },
           delegate: {
             enabled: enabled && !!primary,
             actions,
@@ -394,6 +396,28 @@ export function RulesModal({ rules, providers, delegation, onSaved, onClose }) {
           providers={providers}
           onChange={setReview}
         />
+        <section className="connection">
+          <header>
+            <h3>Ask the other provider for a second opinion</h3>
+            <label className="rule-toggle">
+              <input
+                type="checkbox"
+                aria-label="Ask the other provider for a second opinion"
+                checked={consult}
+                onChange={(e) => setConsult(e.target.checked)}
+              />
+              {consult ? "On" : "Off"}
+            </label>
+          </header>
+          <p>
+            Claude and Codex can consult each other once per turn when you ask
+            or after two different approaches fail. The other provider uses its
+            Independent plan review model and subscription usage. It can read
+            your first and latest messages, the question, summary and selected
+            files or diff. It can search the repository. It cannot edit files
+            or run commands.
+          </p>
+        </section>
         <section className="connection">
           <header>
             <h3>Hand off work to a cheaper model</h3>

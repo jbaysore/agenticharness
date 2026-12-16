@@ -1200,6 +1200,17 @@ small {
   font-size: 13px;
   color: var(--text-3);
 }
+.consult-card {
+  padding: 10px 14px;
+  margin-bottom: 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--text-2);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.consult-card summary { cursor: pointer; }
+.consult-card > div { margin-top: 8px; white-space: pre-wrap; }
 .pending-steps {
   max-width: 760px;
 }

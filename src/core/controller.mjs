@@ -63,6 +63,7 @@ import {
 } from "./skills.mjs";
 import { isDelegationTool } from "./delegation.mjs";
 import { Delegator } from "./delegator.mjs";
+import { Consultant, consultOffered, consultTool } from "./consult.mjs";
 import { COMMAND_SHELL, runCommand } from "./commands.mjs";
 import { commandInstructions } from "./command-shells.mjs";
 import { executeCommand, prepareWatchedCommand } from "./command-tool.mjs";
@@ -1639,11 +1640,14 @@ export class Controller extends EventEmitter {
     // Codex takes a thread's tools only when the thread starts. A thread that
     // started with a different set gets one fresh start with a handoff,
     // unless a Goal that lives in that thread is still open.
-    const saved = chat.sessions[run.provider],
+    const rules = readRules(this.store),
+      offerConsult = consultOffered(rules, run, this.providers),
+      toolsKey = offerConsult ? hostToolsKey + ":consult" : hostToolsKey,
+      saved = chat.sessions[run.provider],
       session =
         run.provider === "codex" &&
         saved?.id &&
-        saved.tools !== hostToolsKey &&
+        saved.tools !== toolsKey &&
         (!saved.goal || ["complete", "cleared"].includes(saved.goal.status))
           ? undefined
           : saved;
@@ -1697,7 +1701,6 @@ export class Controller extends EventEmitter {
       });
     // The user's standing rules. What cannot be handed off this turn is left
     // out, and the turn says why rather than offering a tool that would fail.
-    const rules = readRules(this.store);
     // Ask mode may hand off a read or a search. An edit, a command, or a
     // draft would change the project or prepare a commit, so the instructions
     // leave them out and the host refuses them. The tools stay offered, so a
@@ -1718,6 +1721,18 @@ export class Controller extends EventEmitter {
         signal: abort.signal,
         approve: goal ? approve : null,
       });
+    // A second opinion from the other provider, when the user allows it.
+    const consultant =
+        offerConsult &&
+        new Consultant({
+          turn: activeEntry,
+          controller: this,
+          run,
+          chat,
+          project,
+          signal: abort.signal,
+        }),
+      consultTools = consultant ? [consultTool] : [];
     if (plan.note || plan.skipped.length)
       this.event(chat.id, run.id, "work", {
         kind: "delegation-fallback",
@@ -2134,7 +2149,7 @@ export class Controller extends EventEmitter {
     let promptAccepted = false;
     this.event(chat.id, run.id, "prompt-cache", {
       promptHash: delivery.promptHash,
-      toolsHash: toolFingerprint([...hostTools, ...plan.tools, ...browserTools]),
+      toolsHash: toolFingerprint([...hostTools, ...plan.tools, ...consultTools, ...browserTools]),
       deliveredBlocks: delivery.deliveredBlocks,
       addendumBytes: Buffer.byteLength(delivery.addendum),
       independent: independentDeliveryEnabled(run.provider, this.store.setting("prompt-delivery-v2")),
@@ -2210,7 +2225,7 @@ export class Controller extends EventEmitter {
       instructions: delivery.instructions,
       addendum: [delivery.addendum, renameLine].filter(Boolean).join("\n\n"),
       firstTurn: messages.filter((m) => m.role === "user").length === 1,
-      tools: [...hostTools, ...plan.tools, ...browserTools],
+      tools: [...hostTools, ...plan.tools, ...consultTools, ...browserTools],
       browser,
       signal: abort.signal,
       attachClose: (close) => {
@@ -2233,7 +2248,7 @@ export class Controller extends EventEmitter {
         if (incoming?.id) contextSessionId = incoming.id;
         writeSession(
           run.provider === "codex" && !session?.id && incoming?.id
-            ? { ...incoming, tools: hostToolsKey }
+            ? { ...incoming, tools: toolsKey }
             : incoming,
         );
       },
@@ -2310,6 +2325,10 @@ export class Controller extends EventEmitter {
           });
           return result;
         }
+        if (name === "consult")
+          return consultant
+            ? consultant.handle(input)
+            : { error: "consult is not available in this chat." };
         if (isDelegationTool(name))
           return delegator
             ? delegator.handle(name, input)

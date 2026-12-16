@@ -22,6 +22,16 @@ export function StepSummary({ steps, active, onOpenWork, chatId }) {
   const label = activityLabel(steps);
   return (
     <div className={"steps" + (open ? " open" : "")}>
+      {steps.filter((step) => step.consult).map(({ id, consult }) => (
+        consult.text ? (
+          <details key={id} className="consult-card">
+            <summary>{consult.title} · {consult.description}</summary>
+            <div>{consult.text}</div>
+          </details>
+        ) : (
+          <div key={id} className="consult-card">{consult.title} · {consult.description}</div>
+        )
+      ))}
       <button
         className="steps-line"
         aria-expanded={open}

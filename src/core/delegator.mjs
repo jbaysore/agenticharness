@@ -23,13 +23,52 @@ const MAX_WORKER_RUNS = 12,
   MAX_MATERIAL = 360_000,
   MAX_EXACT_MATCHES = 40,
   MAX_DIFF = 24_000;
+export { MAX_MATERIAL };
 
-const numbered = (text) =>
+export const numbered = (text) =>
   text
     .split("\n")
     .map((line, i) => `${i + 1}\t${line}`)
     .join("\n");
 const count = (n) => n.toLocaleString("en-US");
+
+// Files named by path or glob, inside the project, as text.
+export async function collectFiles(root, paths, limit = MAX_MATERIAL) {
+  if (!Array.isArray(paths) || !paths.length || paths.length > 20)
+    throw new Error("Give between 1 and 20 paths or globs.");
+  const names = new Map();
+  for (const entry of paths) {
+    const path = relativePath(root, String(entry)).replaceAll("\\", "/");
+    if (!/[*?[{]/.test(path)) names.set(path, true);
+    else
+      for await (const match of glob(path, { cwd: root })) {
+        const name = match.replaceAll("\\", "/");
+        if (/(^|\/)(node_modules|\.git)(\/|$)/.test(name)) continue;
+        if (!names.has(name)) names.set(name, false);
+        if (names.size > MAX_FILES) break;
+      }
+  }
+  if (names.size > MAX_FILES)
+    throw new Error(`More than ${MAX_FILES} files match; narrow the paths.`);
+  const files = [];
+  let size = 0;
+  for (const [path, named] of names) {
+    try {
+      const { content } = await readRepositoryFile(root, path);
+      files.push({ path, text: content });
+      size += content.length;
+    } catch (error) {
+      // A glob can match folders and binaries; a file named outright must exist.
+      if (named) throw new Error(`${path}: ${error.message}`);
+    }
+  }
+  if (!files.length) throw new Error("No readable text file matches.");
+  if (size > limit)
+    throw new Error(
+      `Those files hold about ${count(tokensOf(size))} tokens together. Narrow the paths.`,
+    );
+  return files;
+}
 const READ_TASK = {
   read: "Return the parts of the material that answer the question, verbatim with their line numbers.",
   extract:
@@ -185,52 +224,13 @@ export class Delegator {
     return { why };
   }
 
-  // Files named by path or glob, inside the project, as text.
-  async collect(paths) {
-    if (!Array.isArray(paths) || !paths.length || paths.length > 20)
-      throw new Error("Give between 1 and 20 paths or globs.");
-    const root = this.project.path,
-      names = new Map();
-    for (const entry of paths) {
-      const path = relativePath(root, String(entry)).replaceAll("\\", "/");
-      if (!/[*?[{]/.test(path)) names.set(path, true);
-      else
-        for await (const match of glob(path, { cwd: root })) {
-          const name = match.replaceAll("\\", "/");
-          if (/(^|\/)(node_modules|\.git)(\/|$)/.test(name)) continue;
-          if (!names.has(name)) names.set(name, false);
-          if (names.size > MAX_FILES) break;
-        }
-    }
-    if (names.size > MAX_FILES)
-      throw new Error(`More than ${MAX_FILES} files match; narrow the paths.`);
-    const files = [];
-    let size = 0;
-    for (const [path, named] of names) {
-      try {
-        const { content } = await readRepositoryFile(root, path);
-        files.push({ path, text: content });
-        size += content.length;
-      } catch (error) {
-        // A glob can match folders and binaries; a file named outright must exist.
-        if (named) throw new Error(`${path}: ${error.message}`);
-      }
-    }
-    if (!files.length) throw new Error("No readable text file matches.");
-    if (size > MAX_MATERIAL)
-      throw new Error(
-        `Those files hold about ${count(tokensOf(size))} tokens together. Narrow the paths.`,
-      );
-    return files;
-  }
-
   async read(args) {
     const purpose = READ_PURPOSES.includes(args.purpose)
       ? args.purpose
       : "read";
     let files;
     try {
-      files = await this.collect(args.paths);
+      files = await collectFiles(this.project.path, args.paths);
     } catch (error) {
       return { error: error.message };
     }
