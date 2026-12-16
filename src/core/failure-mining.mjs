@@ -32,6 +32,55 @@ const clip = (text, n = EXCERPT) => {
     .trim();
   return flat.length > n ? flat.slice(0, n - 1) + "…" : flat;
 };
+// Line breaks kept visible, so a multi-line script does not read as
+// statements run together.
+const lines = (text) =>
+  String(text ?? "")
+    .replace(/\r/g, "")
+    .replace(/\n+/g, " ⏎ ");
+const OUTPUT_TAIL = 200;
+// Terminal colours and titles, and PowerShell's CLIXML line breaks, are noise.
+const plain = (text) =>
+  String(text ?? "")
+    .replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+    .replace(/_x000D__x000A_/g, "\n");
+
+// What a finished command printed, as each provider records it.
+export function commandOutput(payload) {
+  const item = payload?.item;
+  const text = (value) =>
+    typeof value === "string"
+      ? value
+      : Array.isArray(value)
+        ? value.map((part) => part?.text ?? "").join("\n")
+        : "";
+  if (payload?.kind === "tool-result")
+    return (
+      text(item) ||
+      [item?.stdout, item?.stderr].map(text).filter(Boolean).join("\n") ||
+      text(item?.content)
+    ).replace(/^Error: Exit code -?\d+\s*/, "");
+  if (item?.type === "commandExecution") return text(item.aggregatedOutput);
+  if (item?.rawOutput)
+    return text(item.rawOutput.stderr).trim()
+      ? text(item.rawOutput.stderr)
+      : text(item.rawOutput.stdout ?? item.rawOutput.output);
+  return "";
+}
+
+// The command, its outcome and the end of its output, within one excerpt.
+export function commandExcerpt(command, status, output = "") {
+  const flat = lines(plain(output).trim()).replace(/\s+/g, " ").trim();
+  const tail =
+    flat.length > OUTPUT_TAIL ? "…" + flat.slice(-(OUTPUT_TAIL - 1)) : flat;
+  const room = EXCERPT - status.length - (tail ? tail.length + 3 : 0);
+  return (
+    clip(lines(unwrapCommand(command)), room) +
+    status +
+    (tail ? " → " + tail : "")
+  );
+}
+
 const parse = (text) => {
   try {
     return JSON.parse(text);
@@ -56,24 +105,186 @@ export function normalize(text, words = 8) {
     .join(" ");
 }
 
-// The program and subcommand a shell command runs, without the PowerShell or
-// bash wrapper some providers add: "git rebase", "npm test", "node --test".
-export function commandHead(command) {
-  let text = String(command ?? "").trim();
+// One POSIX shell word, such as Codex's quoting of a PowerShell script:
+// 'a'"'"'b' is a'b. Null when the text is more than one word.
+function shellWord(text) {
+  let out = "",
+    i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    if (c === "'") {
+      const end = text.indexOf("'", i + 1);
+      if (end < 0) return null;
+      out += text.slice(i + 1, end);
+      i = end + 1;
+    } else if (c === '"') {
+      i++;
+      while (i < text.length && text[i] !== '"') {
+        if (text[i] === "\\" && /["\\$`]/.test(text[i + 1] ?? "")) i++;
+        out += text[i++];
+      }
+      if (i >= text.length) return null;
+      i++;
+    } else if (/\s/.test(c)) return null;
+    else out += text[i++];
+  }
+  return out;
+}
+
+// The script without the PowerShell, bash or cmd wrapper some providers add.
+export function unwrapCommand(command) {
+  const text = String(command ?? "").trim();
   const wrapped = text.match(
-    /^(?:"[^"]*"|\S+)\s+(?:-\w+\s+)*?(?:-Command|-c|-lc)\s+(.*)$/is,
+    /^("[^"]*"|\S+)\s+(?:[-/]\w+\s+)*?(?:-Command|-c|-lc|\/c)\s+(.*)$/is,
   );
   if (
-    wrapped &&
-    /powershell|pwsh|bash|sh(\.exe)?"?$/i.test(text.split(/\s/)[0])
+    !wrapped ||
+    !/(?:powershell|pwsh|bash|sh|cmd)(?:\.exe)?"?$/i.test(wrapped[1])
   )
-    text = wrapped[1].replace(/^["']|["']$/g, "");
-  text = text
-    .replace(
-      /^(?:cd|set-location)\s+(?:"[^"]*"|'[^']*'|\S+)\s*(?:&&|;)\s*/i,
-      "",
-    )
-    .replace(/^&\s*/, "");
+    return text;
+  return shellWord(wrapped[2]) ?? wrapped[2].replace(/^["']|["']$/g, "");
+}
+
+// Top-level statements: split on ; && || and line breaks outside quotes and
+// brackets, keeping a heredoc or here-string body with its statement.
+export function shellStatements(script) {
+  const out = [],
+    tags = [];
+  let current = "",
+    quote = null,
+    depth = 0,
+    i = 0;
+  const push = () => {
+    if (current.trim()) out.push(current.trim());
+    current = "";
+  };
+  while (i < script.length) {
+    const c = script[i],
+      rest = script.slice(i, i + 40);
+    if (quote) {
+      if (quote === '"' && c === "\\" && i + 1 < script.length) {
+        current += c + script[i + 1];
+        i += 2;
+        continue;
+      }
+      if (c === quote) quote = null;
+      current += c;
+      i++;
+      continue;
+    }
+    const here = /^@(['"])\r?\n/.exec(rest);
+    if (here) {
+      const end = script.indexOf("\n" + here[1] + "@", i + 2);
+      const stop = end < 0 ? script.length : end + 3;
+      current += script.slice(i, stop);
+      i = stop;
+      continue;
+    }
+    const doc = /^<<-?\s*(['"]?)([\w.-]+)\1/.exec(rest);
+    if (doc) {
+      tags.push(doc[2]);
+      current += doc[0];
+      i += doc[0].length;
+      continue;
+    }
+    if (c === "'" || c === '"') quote = c;
+    else if (c === "{" || c === "(") depth++;
+    else if ((c === "}" || c === ")") && depth > 0) depth--;
+    else if (c === "\n" && tags.length) {
+      // The heredoc bodies run until each one's terminator line.
+      let j = i;
+      for (const tag of tags.splice(0)) {
+        const end = new RegExp(
+          `\\n[ \\t]*${tag.replace(/[.-]/g, "\\$&")}[ \\t]*(?=\\r?\\n|$)`,
+        ).exec(script.slice(j));
+        j = end ? j + end.index + end[0].length : script.length;
+      }
+      current += script.slice(i, j);
+      i = j;
+      continue;
+    } else if (depth === 0) {
+      const sep = /^(?:&&|\|\||;|\r?\n)/.exec(rest);
+      if (sep) {
+        push();
+        i += sep[0].length;
+        continue;
+      }
+    }
+    current += c;
+    i++;
+  }
+  push();
+  return out;
+}
+
+// Setup and reporting steps around the command that decides a batch's exit:
+// changing directory, setting variables, echoing, exiting with a saved code.
+const SETUP =
+  /^(?:cd|chdir|set-location|push-location|pop-location|export|set|echo|write-output|write-host|exit|return|if|remove-item\s+env:)\b|^\$|^[A-Za-z_]\w*=/i;
+
+// Output filters at the end of a pipeline, which rarely decide its exit.
+const FILTER =
+  /^(?:select-object|select|where-object|out-null|out-file|out-string|out-host|format-\w+|tee-object|tee|sort-object|sort|measure-object|head|tail|wc|more|cat)\b/i;
+// A PowerShell cmdlet fails with exit 1; a higher code came from a program.
+const CMDLET =
+  /^(?:get|set|select|out|write|remove|new|test|copy|move|join|split|convert(?:to|from)|import|export|invoke|start|stop|measure|where|foreach|sort|format|add|clear|resolve)-[a-z]+\b/i;
+
+// The pipeline's last command that is not an output filter.
+function pipelineStep(step) {
+  const parts = [];
+  let depth = 0,
+    quote = null,
+    from = 0;
+  for (let i = 0; i < step.length; i++) {
+    const c = step[i];
+    if (quote) {
+      if (c === quote) quote = null;
+    } else if (c === "'" || c === '"') quote = c;
+    else if (c === "{" || c === "(") depth++;
+    else if (c === "}" || c === ")") depth--;
+    else if (c === "|" && depth <= 0) {
+      parts.push(step.slice(from, i).trim());
+      from = i + 1;
+    }
+  }
+  parts.push(step.slice(from).trim());
+  return parts.findLast((p) => p && !FILTER.test(p)) ?? parts[0];
+}
+
+// The step whose exit code a batch reports: the last one that is not setup,
+// or the one whose $LASTEXITCODE the script saved.
+function decidingStep(script, exitCode) {
+  const steps = [];
+  let saved = null;
+  for (const raw of shellStatements(script)) {
+    let step = raw
+      .replace(
+        /^(?:[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|(?!\$\()\S*)\s+)+(?=\S)/,
+        "",
+      )
+      .replace(/^&\s*/, "");
+    if (/^\$[\w:]+\s*=\s*\$(?:LASTEXITCODE|\?)\s*$/i.test(step)) {
+      saved ??= steps.at(-1) ?? null;
+      continue;
+    }
+    if (/^\$env:/i.test(step)) continue;
+    step = step.replace(/^\$\w+\s*=\s*/, "");
+    if (SETUP.test(step)) continue;
+    steps.push(pipelineStep(step));
+  }
+  if (saved) return saved;
+  if (exitCode > 1) {
+    const program = steps.findLast((s) => !CMDLET.test(s));
+    if (program) return program;
+  }
+  return steps.at(-1) ?? pipelineStep(shellStatements(script)[0] ?? script);
+}
+
+// The program and subcommand a shell command runs, without the PowerShell or
+// bash wrapper some providers add: "git rebase", "npm test", "node --test".
+// For a batch, the step that decided its exit code.
+export function commandHead(command, exitCode = null) {
+  const text = decidingStep(unwrapCommand(command), exitCode);
   const [first = "", second = ""] = text.match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
   const program = first
     .replace(/^["']|["']$/g, "")
@@ -263,20 +474,50 @@ export function mineFailures(db, { fromEvent = 0, toEvent } = {}) {
   }
 
   // Failed and repeated commands, run by run, and land_changes that did not land.
+  // Harness's own commands stream their output as separate events.
+  const hostOutput = db.prepare(
+    `SELECT payload FROM events WHERE conversation_id=? AND type='work' AND id>? AND id<?
+       AND json_extract(payload,'$.kind')='command-output' AND json_extract(payload,'$.itemId')=?
+     ORDER BY id DESC LIMIT 5`,
+  );
   let runId = null,
     batch = [];
   const flush = () => {
-    const failures = new Map();
+    const failures = new Map(),
+      payloads = new Map(),
+      starts = new Map();
+    for (const e of batch) {
+      payloads.set(e.id, e.payload);
+      if (e.payload.kind === "host-command" && !starts.has(e.payload.id))
+        starts.set(e.payload.id, e.id);
+    }
     for (const c of commandEvidence(batch)) {
       if (c.outcome !== "failed" && c.outcome !== "timeout") continue;
-      const head = commandHead(c.command);
+      const head = commandHead(c.command, c.exitCode);
       if (c.exitCode === 1 && SEARCHES.has(head.split(" ")[0])) continue;
+      const conversationId = batch[0].conversationId;
+      const output = c.id.startsWith("host:")
+        ? hostOutput
+            .all(
+              conversationId,
+              starts.get(c.id.slice(5)) ?? c.eventId,
+              c.eventId,
+              c.id.slice(5),
+            )
+            .reverse()
+            .map((r) => parse(r.payload)?.delta ?? "")
+            .join("")
+        : commandOutput(payloads.get(c.eventId));
       const moment = {
-        conversationId: batch[0].conversationId,
+        conversationId,
         runId: c.runId,
         eventId: c.eventId,
         at: c.observedAt,
-        excerpt: `${c.command} (${c.outcome}${Number.isInteger(c.exitCode) ? ", exit " + c.exitCode : ""})`,
+        excerpt: commandExcerpt(
+          c.command,
+          ` (${c.outcome}${Number.isInteger(c.exitCode) ? ", exit " + c.exitCode : ""})`,
+          output,
+        ),
       };
       found.add(
         "tools-checks",
@@ -503,7 +744,7 @@ export function mineFailures(db, { fromEvent = 0, toEvent } = {}) {
   };
 }
 
-export const REPORT_PROMPT = `You are doing error analysis on the history of a coding-agent workspace. Below are failure signatures the host found, each with an id, a category, how often it happened and up to three example excerpts. Group the signatures into a failure taxonomy: each group is a set of signatures that share one underlying cause. A completed second opinion is context only. Omit it unless the excerpt shows misuse. Base causes on what the excerpts show and do not invent any. Leave out a signature that fits no group. For each group give a short name, one or two sentences on the cause, and one concrete proposed fix to the workspace, its agent instructions or the owner's workflow. Reply with JSON only, with no prose and no code fence, in this shape: {"groups":[{"name":"","description":"","signatures":["S1"],"fix":""}]}`;
+export const REPORT_PROMPT = `You are doing error analysis on the history of a coding-agent workspace. Below are failure signatures the host found, each with an id, a category, how often it happened and up to three example excerpts. In a command excerpt, ⏎ marks a line break and the text after → is the end of the command's output; a batch of commands is labelled by the step that decided its exit code. Group the signatures into a failure taxonomy: each group is a set of signatures that share one underlying cause. A completed second opinion is context only. Omit it unless the excerpt shows misuse. Base causes on what the excerpts show and do not invent any. Leave out a signature that fits no group. For each group give a short name, one or two sentences on the cause, and one concrete proposed fix to the workspace, its agent instructions or the owner's workflow. Reply with JSON only, with no prose and no code fence, in this shape: {"groups":[{"name":"","description":"","signatures":["S1"],"fix":""}]}`;
 
 // The signatures that fit the budget, most frequent first, as model material.
 export function reportMaterial(signatures, budget = REPORT_BUDGET) {

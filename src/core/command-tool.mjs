@@ -114,7 +114,13 @@ export const commandTool = {
         type: "string",
         description: "Optional subdirectory inside the worktree.",
       },
-      timeoutSeconds: { type: "integer", minimum: 1, maximum: 600 },
+      timeoutSeconds: {
+        type: "integer",
+        minimum: 1,
+        maximum: 600,
+        description:
+          "Defaults to 600, the maximum. Leave it unset for test suites and builds: a shorter limit turns a slow passing run into a failure.",
+      },
       isolateDependencies: {
         type: "boolean",
         description:

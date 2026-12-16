@@ -49,7 +49,15 @@ report covers all history, later ones what came after the last; due every 30
 days, run by hand until item 6. A host pass over all history on 2026-12-16
 found about 2,800 moments in about 760 signatures. Messages Harness sends on
 the owner's behalf (Goal resumes, usage continuations) are not counted as
-corrections.
+corrections. After the first report, failed command batches are named after
+the step that decided their exit code rather than their first word, and
+examples carry line breaks and the end of the output. On the same history
+that leaves about 2,200 command moments in 566 signatures, down from 2,300
+in 762; 233 moments that had been labelled `get-content` now go to the step
+that failed, or drop out because the batch ended in a search with no match.
+`run_command` now tells agents to leave the timeout unset for tests and
+builds. Harness's `npm test` takes four to eight minutes, and agents that set
+240 or 300 seconds timed out 26 times.
 
 ### 2. Skill-writer skill
 

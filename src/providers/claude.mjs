@@ -741,7 +741,15 @@ export async function runClaude(
               command: z.string().min(1).max(8000),
               shell: z.enum(["powershell", "cmd", "bash"]).optional(),
               cwd: z.string().optional(),
-              timeoutSeconds: z.number().int().min(1).max(600).optional(),
+              timeoutSeconds: z
+                .number()
+                .int()
+                .min(1)
+                .max(600)
+                .optional()
+                .describe(
+                  t.inputSchema?.properties?.timeoutSeconds?.description ?? "",
+                ),
               isolateDependencies: z.boolean().optional(),
             },
             async (args) => ({

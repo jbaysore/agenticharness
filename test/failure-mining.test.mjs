@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { Store } from "../src/core/store.mjs";
 import { Controller } from "../src/core/controller.mjs";
 import {
+  commandExcerpt,
   commandHead,
+  commandOutput,
   mineFailures,
   normalize,
   reportMaterial,
@@ -70,6 +72,31 @@ function history(store) {
     id: "search",
     command: "rg -n missing src",
     exitCode: 1,
+  });
+  work(first, {
+    kind: "host-command",
+    id: "batch-search",
+    command: "Get-Content a.mjs; rg -n missing src",
+    exitCode: 1,
+  });
+  work(first, {
+    kind: "host-command",
+    id: "lint",
+    command: "eslint src",
+    status: "running",
+  });
+  work(first, { kind: "command-output", itemId: "lint", delta: "checking\n" });
+  work(first, {
+    kind: "command-output",
+    itemId: "lint",
+    delta: "a.mjs: lint error\n",
+  });
+  work(first, {
+    kind: "host-command",
+    id: "lint",
+    command: "eslint src",
+    status: "failed",
+    exitCode: 2,
   });
   work(first, {
     kind: "host-command",
@@ -175,6 +202,82 @@ test("normalizes text and finds the command a shell line runs", () => {
   assert.equal(commandHead("node --test test/a.test.mjs"), "node --test");
 });
 
+test("names the step that decided a batch's exit code", () => {
+  assert.equal(commandHead("Get-Content a.mjs; rg -n 'x|y' src"), "rg -n");
+  assert.equal(commandHead("$env:A = '1'; npm.cmd test"), "npm test");
+  assert.equal(
+    commandHead("$s=Get-Content f; $s[1..2]; node --test t.mjs"),
+    "node --test",
+  );
+  assert.equal(
+    commandHead(`"C:\\WINDOWS\\system32\\cmd.exe" /c 'npm.cmd test'`),
+    "npm test",
+  );
+  assert.equal(
+    commandHead("set X=1&& npx.cmd playwright test"),
+    "npx playwright",
+  );
+  assert.equal(commandHead("A=1 B='x y' npm run e2e"), "npm run");
+  assert.equal(commandHead("git status\ngit log -2"), "git log");
+  assert.equal(
+    commandHead(
+      "npm.cmd test *> t.log; $code = $LASTEXITCODE; Get-Content t.log -Tail 20; exit $code",
+    ),
+    "npm test",
+  );
+  assert.equal(
+    commandHead("python - <<'EOF'\nimport os; os.exit(1)\nx = 1\nEOF"),
+    "python",
+  );
+  assert.equal(
+    commandHead("cat > e.cjs <<'JS'\nconst a = 1; b()\nJS\nnode e.cjs"),
+    "node",
+  );
+  // Output filters do not decide a pipeline; a later search does.
+  assert.equal(
+    commandHead("npm.cmd test 2>&1 | Select-Object -Last 40"),
+    "npm test",
+  );
+  assert.equal(commandHead("rg --files test | rg codex"), "rg codex");
+  // A cmdlet fails with exit 1, so exit 2 came from the program before it.
+  assert.equal(commandHead("rg -n x src; Get-Content a.mjs", 2), "rg -n");
+  assert.equal(commandHead("rg -n x src; Get-Content a.mjs", 1), "get-content");
+  // Codex quotes the PowerShell script as one POSIX word.
+  assert.equal(
+    commandHead(
+      `"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe" -Command '$bin='"'node_modules/bin'; "'$env:X=1; npm.cmd run typecheck'`,
+    ),
+    "npm run",
+  );
+});
+
+test("a command excerpt keeps line breaks and the end of the output", () => {
+  const excerpt = commandExcerpt(
+    `bash -lc 'git status\ngit log -2'`,
+    " (failed, exit 128)",
+    "x".repeat(500) + "\nfatal: not a git repository",
+  );
+  assert.match(
+    excerpt,
+    /^git status ⏎ git log -2 \(failed, exit 128\) → …x+ ⏎ fatal: not a git repository$/,
+  );
+  assert.ok(excerpt.length <= 400);
+  assert.equal(
+    commandOutput({ kind: "tool-result", item: "Error: Exit code 1\nboom" }),
+    "boom",
+  );
+  assert.equal(
+    commandOutput({
+      item: { type: "commandExecution", aggregatedOutput: "out" },
+    }),
+    "out",
+  );
+  assert.equal(
+    commandOutput({ item: { rawOutput: { stdout: "o", stderr: "e" } } }),
+    "e",
+  );
+});
+
 test("mines each kind of failure moment and sets usage limits apart", () => {
   const store = new Store(":memory:");
   const chat = history(store);
@@ -189,6 +292,14 @@ test("mines each kind of failure moment and sets usage limits apart", () => {
   assert.ok(
     !Object.keys(keys).some((k) => k.startsWith("command:rg")),
     "a search with no match is not a failure",
+  );
+  assert.ok(
+    !Object.keys(keys).some((k) => k.startsWith("command:get-content")),
+    "a batch that ends in a search with no match is not a failure",
+  );
+  assert.equal(
+    keys["command:eslint src:failed"].examples[0].excerpt,
+    "eslint src (failed, exit 2) → checking ⏎ a.mjs: lint error",
   );
   assert.ok(
     !Object.keys(keys).some((k) => k.startsWith("command:npm run")),

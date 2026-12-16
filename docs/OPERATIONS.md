@@ -346,7 +346,11 @@ preview shows the counts.
 Usage limits and billing stops are counted on their own and never sent to a
 model. A correction is found by keywords, so treat those as possible
 corrections. A search that exits 1 found nothing, so it does not count as a
-failure.
+failure. A batch of commands is named after the step that decided its exit
+code, usually the last one that is not setup such as `cd` or setting a
+variable, so a batch that ends in a search with no match does not count
+either. Command examples keep their line breaks (shown as ⏎) and end with the
+last lines of the command's output.
 
 The preview also shows how many tokens the grouping pass would read, with a cap
 of about 90,000; the least frequent signatures are left out first. **Run the
