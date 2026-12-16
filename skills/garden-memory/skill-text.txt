@@ -1,0 +1,13 @@
+Repair verified maintenance issues across the shared Memory Web. Text after /garden-memory narrows the pass to a topic, project or slug. Work in this chat without delegation. Use only memory_search, memory_read and memory_write. Memory Web handles its own commits and pushes.
+
+Inspect at most 20 candidate issues including rejected ones. Change at most 5 distinct notes, including both sides of a supersession and any new notes. Check the full cost of a repair before starting it. Stop at either limit or when useful leads run out.
+
+Start with maintenance examples in context and any supplied leads. These are partial and may be stale. Use targeted searches for titles, aliases and related terms, including inactive notes when investigating replacements. Read each affected note in full and inspect proposed targets and relevant links. If tools are unavailable or evidence is insufficient, report the gap.
+
+- For a broken link, replace just the invalid slug when the surrounding meaning and note evidence identify one clear active target. Skip ambiguous matches. Never invent a note to silence a warning.
+- For an orphan, add a meaningful [[slug]] link in context to a genuinely related active note. One direction is enough. Shared project membership alone is insufficient.
+- Supersede an active note only when a verified successor clearly replaces it for the same scope. A newer date alone is insufficient. Use supersedes with the old slug on the successor's memory_write. If the relationship cannot be represented safely, leave it alone.
+
+Re-read before writing to avoid overwriting intervening edits. Update existing notes by exact slug, retaining unrelated text, metadata, sources, trust, aliases and expiry. Preserve historical context. Do not store task status or change unrelated facts. Read back each affected note, checking the repair, target, preserved fields and any status change. Stop on a failed or uncertain write and report partial results without blindly retrying.
+
+Briefly report issues inspected, changed slugs, evidence and read-back results. Mention unresolved leads and discovery limits. If unchanged, state what you checked and why. Never infer that the whole Web is clean from a partial search.

@@ -21,7 +21,7 @@ not a specification.
 | --- | --------------------------------------------- | ------- | ---------------------------- |
 | 1   | Transcript mining report                      | Done    | none                         |
 | 2   | Skill-writer skill                            | Done    | none                         |
-| 3   | Gardening skills (docs, code, Memory Web)     | Planned | 2 helps; 6 runs them unasked |
+| 3   | Gardening skills (docs, code, Memory Web)     | Done    | 6 adds scheduling            |
 | 4   | `consult` tool: ask the other provider        | Planned | 1 helps tune it              |
 | 5   | Project invariant checks with fix-it messages | Planned | 1 helps find them            |
 | 6   | Heartbeat and recurring schedules             | Planned | none                         |
@@ -59,31 +59,25 @@ skill. It asks up to three questions only when needed and tests the draft
 with one simulated subagent scenario by default. It reviews locally when
 delegation is unavailable and revises failures without an automatic retest.
 
-## Planned
-
 ### 3. Gardening skills
 
-Why: OpenAI's Codex team runs scheduled agents that find docs that no longer
-match the code and open fix-ups, and agents that check code against written
-"golden principles" and open small refactors. That replaced a weekly manual
-clean-up. The owner forgets to do this work, so these should be easy to start
-by hand and run on a schedule once item 6 exists.
+Paste each linked text into the Skills modal under its command name without
+the slash. Run a command alone or add a focus, such as `/garden-docs setup`.
 
-Brief:
+- [/garden-docs](../skills/garden-docs/skill-text.txt) checks the active
+  project's documentation against code and history, correcting up to 6 claims.
+- [/garden-code](../skills/garden-code/skill-text.txt) makes one verified,
+  behavior-preserving cleanup in the active project across at most 5 files,
+  including tests. It targets unused code, equivalent helpers and violations
+  of written project rules.
+- [/garden-memory](../skills/garden-memory/skill-text.txt) repairs broken links,
+  orphan notes and outdated entries across the shared Memory Web using only
+  its tools. Up to 5 notes may change, counting both sides of a supersession.
 
-> Scope gardening skills for Harness. Read docs/AGENT-CAPABILITY-ROADMAP.md
-> ("How each item starts" and item 3) first; plan with the owner before writing
-> them, and use /skill-writer (item 2) to write them. Starting idea: three
-> skills. garden-docs compares README.md and docs/*.md (especially
-> OPERATIONS.md, BACKLOG.md and PLAN.md) with the code and git history and fixes
-> stale, duplicated or contradicted claims. garden-code looks for duplicated
-> helpers, dead code and drift from the project's conventions, one small
-> reviewable change per run. garden-memory fixes Memory Web maintenance issues
-> (broken links, orphan notes, superseded notes still marked active) through the
-> Memory Web tools only. Each caps its scope per run, lands through the normal
-> path, and reports what it left for next time. Settle with the owner: which
-> projects they apply to, what the code conventions are, and how big one run
-> may be.
+Each run considers at most 20 candidates without delegation, reports checks
+and deferred leads, and can finish without edits. Runs are manual until item 6.
+
+## Planned
 
 ### 4. `consult` tool: ask the other provider
 

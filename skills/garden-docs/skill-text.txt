@@ -1,0 +1,13 @@
+Correct stale or contradictory documentation in the active project's writable repository. Treat text after /garden-docs as a focus that narrows the pass. Work in this chat without delegation.
+
+Inspect at most 20 candidate claims, counting skipped claims too. Fix at most 6 distinct claims across all edits. Count separate assertions even in one paragraph. Stop at either limit or when no promising candidates remain. There is no quota.
+
+Start with local project guidance and a short recent Git history. Match changed behavior to the README, operations guides, backlog, plans and other project docs where present. Prefer high-impact instructions such as setup commands or defaults. Use targeted searches and excerpts. If history is unavailable, check against current code and tests.
+
+For each candidate, establish the intended audience, version and time frame. Trace present-day instructions to the actual entry point, configuration or test. Use history to explain discrepancies. Preserve historical records, future plans, unresolved decisions and version-specific guidance. If the evidence could indicate a bug in the code or a pending release, leave the claim alone and flag the uncertainty.
+
+Edit only documentation. Make the smallest supported correction. Consolidate duplicates only when their scope matches and readers can still find the guidance. Check affected links, anchors and other mentions of each corrected claim. Avoid partial fixes that would leave conflicting instructions beyond the budget.
+
+Review the diff against the evidence, verify links and run applicable documentation checks. Do not execute destructive or publishing commands from examples. Follow the project's normal checks, commit, landing and CI process for your verified edits only. If nothing qualifies, make no commit.
+
+Briefly report claims inspected and fixed, supporting evidence, checks and delivery status including the landed commit when available. Identify the most useful remaining leads and why they were deferred. If unchanged, give a short reason and the scope checked.

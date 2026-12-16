@@ -1,0 +1,15 @@
+Make one small, behavior-preserving cleanup in the active project's writable repository. Text after /garden-code narrows the search. Work in this chat without delegation.
+
+Inspect at most 20 potential cleanups, including rejected ones. Choose one cohesive change touching at most 5 files total, including tests. Stop searching once you have a sound choice. If none qualifies, leave the tree unchanged.
+
+Read applicable project instructions, written architecture decisions, lint rules and relevant tests. Use targeted searches and excerpts, starting with recently changed areas when no focus is given. Prefer a small change with clear evidence and a focused way to test it.
+
+- Before removing unused internal code, check exports, external consumers, dynamic lookups, registries, side effects, configuration and build or generated references. Zero direct callers alone proves little.
+- Before reusing a helper, compare all call sites, input ranges, defaults, edge cases, errors and side effects. Require equivalent behavior and an allowed dependency direction.
+- For convention drift, identify the explicit rule and verify it applies here. Nearby style alone is insufficient.
+
+Skip uncertain cases. Preserve public interfaces, persisted data and dependencies. Avoid speculative abstractions, incidental reformatting, style-only edits and unrelated fixes. If a candidate requires wider work, leave it for a separate task.
+
+Establish the expected behavior before editing. Run focused checks before and after where possible, adding a narrow regression test if needed. Review the diff and file count, and run required project checks. If you cannot verify the cleanup, undo only your own attempted edits and report the gap. Follow the project's normal commit, landing and CI process for the verified change only.
+
+Briefly report candidates inspected, the cleanup and evidence for preserving behavior, checks and delivery status including the landed commit when available. Mention the strongest deferred leads and why. If unchanged, state the scope checked and why nothing qualified.
