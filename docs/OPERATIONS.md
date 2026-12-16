@@ -733,6 +733,12 @@ browser pane or ending an agent turn does not stop it. Saved watchers resume
 after a host restart or sleep without replaying missed polls. Initial lookup or
 access failures are visible in chat.
 
+`watch_github_ci` declines a repository that has no GitHub Actions workflows
+and no check runs or statuses on the watched revision. It returns `noCi` and
+saves no watcher. If that lookup fails, the watcher is registered as usual. A
+watch whose revision never reports a check, for example because no workflow
+runs on that branch, ends as skipped after 30 minutes.
+
 `watch_command` uses the same permission review as `run_command`. The host
 records the runner's process id and operating-system start time. Cancel,
 archive, and expiry kill the process tree only when both still match. A reused

@@ -543,6 +543,34 @@ export class GitHubCI {
       ),
     };
   }
+  // A repository with no Actions workflow can still report CI from another
+  // service, so its revision's checks and statuses decide.
+  async ciConfigured(repository, { commit, pr }, signal) {
+    const base = `repos/${repository}`,
+      cache = {};
+    const { body: workflows } = await this.get(
+      `${base}/actions/workflows?per_page=1`,
+      cache,
+      signal,
+    );
+    if (workflows?.total_count > 0) return true;
+    const sha = pr
+      ? (await this.get(`${base}/pulls/${pr}`, cache, signal)).body?.head?.sha
+      : commit;
+    if (!/^[a-f0-9]{40}$/i.test(sha ?? "")) return true;
+    const { body: checks } = await this.get(
+      `${base}/commits/${sha}/check-runs?per_page=1&filter=latest`,
+      cache,
+      signal,
+    );
+    if (checks?.check_runs?.length) return true;
+    const { body: status } = await this.get(
+      `${base}/commits/${sha}/status?per_page=1`,
+      cache,
+      signal,
+    );
+    return Boolean(status?.statuses?.length);
+  }
   async collection(endpoint, cache, signal) {
     const items = [];
     for (let page = 0; endpoint && page < 10; page++) {

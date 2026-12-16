@@ -329,7 +329,7 @@ export async function createHarness({
             await controller.bridgeWatchedCommands.get(token)(body.arguments ?? {}),
           );
         if (isWatchTool(body.name))
-          return json(res, 200, controller.watchers.handle(chatId, body.name, body.arguments ?? {}));
+          return json(res, 200, await controller.watchers.handle(chatId, body.name, body.arguments ?? {}));
         if (body.name === "move_chat")
           return json(
             res,

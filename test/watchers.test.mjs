@@ -31,6 +31,7 @@ function fixture({
   provider = "codex",
   projectPath = process.cwd(),
   commands,
+  ciConfigured,
 } = {}) {
   let now = Date.now() + 1000,
     reads = 0;
@@ -71,6 +72,7 @@ function fixture({
             if (pull instanceof Error) throw pull;
             return structuredClone(pull);
           },
+          ...(ciConfigured ? { ciConfigured } : {}),
         },
         ...(commands ? { commands } : {}),
       },
@@ -89,7 +91,7 @@ function fixture({
     connected: true,
     models: [{ id: "fixture", efforts: [] }],
   }));
-  const register = (input = {}, target = chat) => {
+  const begin = (target = chat) => {
     let active = controller.active.get(target.id);
     if (!active) {
       const run = store.createRun({
@@ -102,6 +104,9 @@ function fixture({
       active = { run, abort: new AbortController() };
       controller.active.set(target.id, active);
     }
+  };
+  const register = (input = {}, target = chat) => {
+    begin(target);
     return controller.watchers.create(target.id, {
       repository: "owner/repo",
       commit: sha,
@@ -127,6 +132,7 @@ function fixture({
     store,
     controller,
     chat,
+    begin,
     register,
     end,
     arm,
@@ -236,6 +242,49 @@ test("a revision that never reports a check stops waiting after 30 minutes", asy
     const done = f.store.watchStore.get(watch.id);
     assert.equal(done.status, "skipped");
     assert.match(done.reason, /No CI checks started/);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a repository with no CI is declined at registration and saves no watcher", async () => {
+  const asked = [];
+  const f = fixture({
+    ciConfigured: async (repository, target) => {
+      asked.push({ repository, ...target });
+      return false;
+    },
+  });
+  try {
+    f.begin();
+    const result = await f.controller.watchers.handle(f.chat.id, "watch_github_ci", {
+      repository: "Owner/Repo",
+      commit: sha,
+    });
+    assert.equal(result.registered, false);
+    assert.equal(result.noCi, true);
+    assert.match(result.instruction, /no CI/);
+    assert.deepEqual(asked, [{ repository: "owner/repo", commit: sha, pr: null }]);
+    assert.deepEqual(f.store.watchStore.list(f.chat.id), []);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a failed CI lookup still registers the watcher", async () => {
+  const f = fixture({
+    ciConfigured: async () => {
+      throw new Error("offline");
+    },
+  });
+  try {
+    f.begin();
+    const result = await f.controller.watchers.handle(f.chat.id, "watch_github_ci", {
+      repository: "owner/repo",
+      commit: sha,
+    });
+    assert.ok(result.id);
+    assert.equal(f.store.watchStore.get(result.id).status, "registering");
   } finally {
     await f.close();
   }

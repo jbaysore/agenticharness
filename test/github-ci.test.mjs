@@ -383,3 +383,44 @@ test("readPull keeps the registration cursor and ignores the old comment", async
   );
   assert.equal(second.status, "pending");
 });
+
+test("CI is configured by an Actions workflow or by checks or statuses on the revision", async () => {
+  const github = (bodies, calls = []) =>
+    new GitHubCI({
+      request: async (endpoint) => {
+        calls.push(endpoint);
+        const key = Object.keys(bodies).find((k) => endpoint.includes(k));
+        return { status: 200, headers: {}, body: bodies[key] };
+      },
+    });
+  const none = {
+    "actions/workflows": { total_count: 0, workflows: [] },
+    "check-runs": { check_runs: [] },
+    "/status?": { statuses: [] },
+  };
+  assert.equal(await github(none).ciConfigured("owner/repo", { commit: sha }), false);
+  const calls = [];
+  assert.equal(
+    await github({ ...none, "actions/workflows": { total_count: 2 } }, calls)
+      .ciConfigured("owner/repo", { commit: sha }),
+    true,
+  );
+  assert.deepEqual(calls, ["repos/owner/repo/actions/workflows?per_page=1"]);
+  assert.equal(
+    await github({ ...none, "/status?": { statuses: [{ id: 1, context: "ci/circle", state: "pending" }] } })
+      .ciConfigured("owner/repo", { commit: sha }),
+    true,
+  );
+  assert.equal(
+    await github({ ...none, "check-runs": { check_runs: [check(1, "pending")] } })
+      .ciConfigured("owner/repo", { commit: sha }),
+    true,
+  );
+  const prCalls = [];
+  assert.equal(
+    await github({ ...none, "pulls/4": { head: { sha: merge }, state: "open" } }, prCalls)
+      .ciConfigured("owner/repo", { pr: 4 }),
+    false,
+  );
+  assert.ok(prCalls.some((e) => e.includes(`commits/${merge}/check-runs`)));
+});

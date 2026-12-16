@@ -268,13 +268,44 @@ export class Watchers {
         .map((w) => ({ ...publicWatch(w), checkpoint: w.checkpoint }));
     if (name === "cancel_watch") return this.cancel(chatId, input.id);
     if (name === "pause_until") return this.pauseUntil(chatId, input);
-    if (name === "watch_github_ci") return this.create(chatId, input);
+    if (name === "watch_github_ci") return this.registerCi(chatId, input);
     if (name === "watch_pull_request") return this.createPull(chatId, input);
     if (name === "watch_file") return this.createFile(chatId, input);
     if (name === "watch_command")
       throw new Error("Start a watched command through the host command path.");
     if (name === "yield_to_watch") return this.yield(chatId, input);
     throw new Error("Unknown watcher tool.");
+  }
+  // A watch on a repository without CI would only wait out the no-checks
+  // timeout, so decline it before saving. Lookup failures fall through to
+  // registration, where polling reports them.
+  async registerCi(chatId, input) {
+    const repository = input.repository ?? "",
+      commit = input.commit ?? null,
+      pr = input.pr ?? null;
+    if (
+      typeof this.github.ciConfigured === "function" &&
+      /^[a-z\d](?:[a-z\d-]{0,38})\/[a-z\d_.-]{1,100}$/i.test(repository) &&
+      (commit === null) !== (pr === null) &&
+      (commit === null || /^[a-f\d]{40}$/i.test(commit)) &&
+      (pr === null || (Number.isSafeInteger(pr) && pr > 0)) &&
+      this.controller.active.get(chatId)
+    ) {
+      const configured = await this.github
+        .ciConfigured(repository.toLowerCase(), {
+          commit: commit?.toLowerCase() ?? null,
+          pr,
+        })
+        .catch(() => true);
+      if (configured === false)
+        return {
+          registered: false,
+          noCi: true,
+          repository: repository.toLowerCase(),
+          instruction: `${repository} has no GitHub Actions workflows and no checks or statuses on this revision, so there is no CI to watch. No watcher was registered. Do not retry; report that the repository has no CI.`,
+        };
+    }
+    return this.create(chatId, input);
   }
   create(chatId, input) {
     const chat = this.store.conversation(chatId),
