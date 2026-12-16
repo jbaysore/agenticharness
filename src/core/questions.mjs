@@ -129,7 +129,7 @@ export function questionPage(questions, answers, page = 0) {
 }
 
 export const QUESTION_INSTRUCTIONS =
-  "For user questions, prefer Harness ask_user. Set answer to choice, text, or done so the card matches the ask. choice needs options: set multiSelect true when choices can be combined, and leave it false for mutually exclusive decisions. Harness supplies Other automatically. Multiple selections are returned as an array, including any Other response. text asks for a specific written output and shows a field for it; set placeholder to name what to enter. done asks the user to perform an action and confirm, and shows I've done this. Use done only when confirmation is enough. Use text when you need the value itself, and do not offer a done button for that. Omit answer to keep the default: options mean choice, and no options means text. Never preselect or submit an answer on the user's behalf. Native question tools remain available. A Goal question still times out after 60 seconds, and an unanswered timeout is not a confirmation; when the owner must leave to act, use pause_for_owner instead.";
+  "For user questions, prefer Harness ask_user, with answer set to choice, text or done to match the ask. Never preselect or submit an answer on the user's behalf. Native question tools remain available. A Goal question times out after 60 seconds, and an unanswered timeout is not a confirmation; when the owner must leave to act, use pause_for_owner instead.";
 
 export function checkQuestions(input) {
   const questions = input?.questions;

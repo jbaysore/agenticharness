@@ -25,7 +25,7 @@ not a specification.
 | 4   | `consult` tool: ask the other provider        | Done    | 1 helps tune it              |
 | 5   | Project invariant checks with fix-it messages | Done    | 1 helps find them            |
 | 6   | Heartbeat and recurring schedules             | Done    | none                         |
-| 7   | Fixed context cost audit                      | Explore | none                         |
+| 7   | Fixed context cost audit                      | Done    | none                         |
 | 8   | Land-conflict helper                          | Explore | 1 can count conflicts first  |
 
 Skipped, with reasons: phone access (Tailscale already covers it); digest
@@ -119,22 +119,51 @@ day and ten per rolling week. Jobs are opt-in, including gardening and the
 See [Automations](OPERATIONS.md#automations) for permissions, recovery,
 usage and examples. Timers and watches still belong to individual requests.
 
-## Explore
-
 ### 7. Fixed context cost audit
 
-Every turn pays for the system prompt, Harness instructions and every tool
-schema before any work starts. Harness's own tools are tool schemas, the MCP
-style: Claude gets them from an in-process SDK MCP server
-(src/providers/claude.mjs), Codex as app-server dynamic tools
-(src/providers/codex.mjs), and Cursor through the history-mcp.mjs server and
-the host bridge. Agents use CLIs for everything else (git, gh, npm) through
-their shell. Claude Code defers most MCP tool schemas until searched; whether
-Codex dynamic tools are always sent has not been measured. Cloudflare's Code
-Mode and the "CLI over MCP" camp (Mario Zechner, Peter Steinberger) exist to
-shrink this fixed cost. Measure it per provider and mode, list the largest
-contributors (the appended Harness instructions are likely one), and propose
-cuts or deferred loading. Research only; decide after the numbers.
+Measured on 2026-12-16 without model calls, from 101 Harness Claude
+transcripts (30 days), the 27 Harness Codex rollouts on disk and the
+instruction text in code. About 2.7 characters make a Claude token and 4.7 a
+Codex token. Median first request of a new chat:
+
+| Provider | Default | Plan | Goal (incl. objective) | Ask |
+| -------- | ------- | ---- | ---------------------- | --- |
+| Claude   | 29,457 (17,275 cached) | 30,653 | 44,587 | 21,816 (one chat) |
+| Codex    | 24,297 (none cached)   | 32,615 | 31,600 | none in sample |
+
+No Automations chat had run yet; they leave out several instruction blocks
+and the browser. Every later request rereads the whole prefix from cache,
+so each fixed token is paid again on each of a chat's 40 to 80 requests.
+Codex sends Harness tool descriptions once per thread (again after
+compaction), inside its `exec` tool. Claude loads a few Harness tools up
+front and finds the rest with ToolSearch. That search is not free: 160 of
+211 searches were round trips that reread a median 94K tokens, 71 of them for
+land_changes. Before the cuts, Harness's share was about 5.4K Claude tokens
+of instructions plus 2.1K of always-loaded tools, and about 2.8K Codex tokens
+of instructions plus 5.1K of tool descriptions. The rest is the providers'
+own prompt, tools, skill and agent listings.
+
+Shipped:
+
+- Harness instructions shrank from 13,134 to 8,340 characters (about 1.8K
+  Claude or 1.0K Codex tokens per chat). Watch, question, computer-control,
+  mode-suggestion, command and file-link guidance keep their rules; call
+  details moved into the tool descriptions, which load when used.
+- Claude: land_changes loads up front in worktree chats; Goal tools load up
+  front only in Goal mode; move_chat waits for ToolSearch.
+- Codex: twelve rarely used Harness tools sit in a deferred `harness`
+  namespace (Codex requires one for deferred tools), and image generation and
+  plugin-install suggestions are off. Harness declarations in `exec` fell
+  from 24.0K to 9.9K characters. A probe turn found and called a deferred
+  tool.
+
+Kept by the owner's choice: the delegation cost rule (never called so far)
+and Claude Code's bundled-skill listing (about 2.5K tokens). Not done: giving
+Automations chats a smaller tool set. After the Codex deferral it would save
+only a few names, and a changed set replaces a Codex thread when a scheduled
+chat resumes.
+
+## Explore
 
 ### 8. Land-conflict helper
 

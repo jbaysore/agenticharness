@@ -469,6 +469,10 @@ export async function runClaude(
   catch (error) { environmentDone?.("failed"); throw error; }
   const input = new AsyncQueue();
   let currentId = "initial";
+  // Tools most turns use load up front; the rest wait for ToolSearch. Each
+  // search is a round trip that rereads the whole context, so land_changes,
+  // loaded in most worktree chats, is cheaper sent than searched for.
+  const goalTools = ctx.mode === "goal" ? { alwaysLoad: true } : undefined;
   const historyServer = createSdkMcpServer({
     name: "harness",
     version: "0.1.0",
@@ -480,14 +484,14 @@ export async function runClaude(
           clearGoalIdle();
         }
         return { isError: Boolean(result?.error), content: [{ type: "text", text: JSON.stringify(result) }] };
-      }, { alwaysLoad: true }),
+      }, goalTools),
       tool("update_goal_progress", goalProgressTool.description, {
         phases: z.array(z.object({ label: z.string().min(1).max(500), status: z.enum(["pending", "in_progress", "completed"]) })).min(1).max(50),
         explanation: z.string().max(4000).optional(),
       }, async (args) => {
         const result = await ctx.history("update_goal_progress", args);
         return { isError: Boolean(result?.error), content: [{ type: "text", text: JSON.stringify(result) }] };
-      }, { alwaysLoad: true }),
+      }, goalTools),
       tool(
         "history_search",
         "Search shared conversation history within the selected scope",
@@ -597,7 +601,6 @@ export async function runClaude(
                 },
               ],
             }),
-            { alwaysLoad: true },
           ),
         ),
       ...(ctx.tools ?? []).filter((t) => watchTools.some((w) => w.name === t.name)).map((t) =>
@@ -729,7 +732,7 @@ export async function runClaude(
                 text: JSON.stringify(await ctx.history(t.name, {})),
               },
             ],
-          })),
+          }), t.name === "land_changes" && ctx.project.worktree ? { alwaysLoad: true } : undefined),
         ),
       ...(ctx.tools ?? [])
         .filter((t) => t.name === "run_command")

@@ -7,7 +7,7 @@ import { Store } from "../src/core/store.mjs";
 import { Controller } from "../src/core/controller.mjs";
 import { GOAL_INSTRUCTIONS, GOAL_QUESTION_TIMEOUT } from "../src/core/modes.mjs";
 import { hostTools, hostToolsKey } from "../src/core/host-tools.mjs";
-import { WATCH_INSTRUCTIONS } from "../src/core/watch-tools.mjs";
+import { WATCH_INSTRUCTIONS, watchTools } from "../src/core/watch-tools.mjs";
 
 test("background instructions explain the supported watches and the unregistered-work limit", () => {
   assert.match(WATCH_INSTRUCTIONS, /watch_github_ci/);
@@ -25,7 +25,11 @@ test("background instructions explain the supported watches and the unregistered
     WATCH_INSTRUCTIONS,
     /Only promise automatic follow-up after.*successfully armed with yield_to_watch/,
   );
-  assert.match(WATCH_INSTRUCTIONS, /process id and operating-system start time still match/);
+  assert.match(
+    watchTools.find((tool) => tool.name === "cancel_watch").description,
+    /process id and operating-system start time still match/,
+  );
+  assert.match(WATCH_INSTRUCTIONS, /never rerun a command only because monitoring failed/);
   assert.match(
     WATCH_INSTRUCTIONS,
     /register watch_github_ci for the exact pushed commit SHA or the PR before ending the turn/,

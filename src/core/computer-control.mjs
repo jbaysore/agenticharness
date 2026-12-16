@@ -57,7 +57,7 @@ export function checkComputerControl(input) {
 }
 
 export const COMPUTER_CONTROL_INSTRUCTIONS =
-  "Computer control: use the Harness browser tool for every web page, including localhost and signed-in sites. It runs in the Harness sidebar on its own profile, separate from the user's browser session. Never open, drive or read the user's own browser or desktop apps, send keyboard or mouse input, or capture the screen, whether through computer-use plugins, UI automation, or commands such as Start-Process or start with a browser, URL or GUI app, unless the user approved request_computer_control during this task. Request it only when the sidebar browser, tests and logs cannot do the job. An approval covers the current task only.";
+  "Computer control: use the Harness browser tool for every web page, including localhost and signed-in sites. Never open, drive or read the user's own browser or desktop apps, send keyboard or mouse input, or capture the screen, by any means including computer-use plugins, UI automation, or Start-Process or start with a browser, URL or GUI app, unless the user approved request_computer_control during this task.";
 
 export function computerControlGrantInstructions(grant) {
   return `Computer control is approved for this task only. Approved purpose: ${grant.reason}${grant.apps.length ? `\nApproved apps: ${grant.apps.join(", ")}` : ""}\nUse it only for that purpose, and prefer the sidebar browser for web pages.`;

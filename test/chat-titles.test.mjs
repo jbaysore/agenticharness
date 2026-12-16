@@ -171,6 +171,10 @@ test("Claude exposes the silent title tool immediately and calls through the rea
               "sources",
               "title",
             ]);
+            // Goal tools wait for ToolSearch outside Goal mode.
+            const completeGoal = tools.find((t) => t.name === "complete_goal");
+            assert.ok(completeGoal);
+            assert.notEqual(completeGoal._meta?.["anthropic/alwaysLoad"], true);
             assert.ok(tools.some((t) => t.name === "memory_search"));
             assert.ok(tools.some((t) => t.name === "memory_read"));
             const answer = await options.canUseTool(

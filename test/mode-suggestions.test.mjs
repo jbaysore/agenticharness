@@ -354,7 +354,9 @@ test("Codex leaves native Plan before activating the approved Goal in the saved 
   assert.equal(calls[goalAt].params.threadId, "saved-plan");
   const resume = calls.find((call) => call.method === "thread/resume");
   assert.ok(
-    resume.params.dynamicTools.some((tool) => tool.name === "suggest_mode"),
+    resume.params.dynamicTools
+      .flatMap((tool) => (tool.type === "namespace" ? tool.tools : [tool]))
+      .some((tool) => tool.name === "suggest_mode"),
   );
 });
 

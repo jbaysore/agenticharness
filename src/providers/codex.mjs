@@ -17,6 +17,51 @@ import {
   goalStatus as normalizeGoalStatus,
 } from "../core/goals.mjs";
 
+// Harness tools used in few threads (audit of 2026-12-16). Codex lists their
+// namespace and loads a schema through tool search, so a thread start does not
+// pay for every description. Thread migration hashes names only, so a change
+// here does not replace existing threads.
+export const CODEX_DEFERRED_TOOLS = new Set([
+  "pause_for_owner",
+  "watch_file",
+  "watch_command",
+  "watch_pull_request",
+  "pause_until",
+  "cancel_watch",
+  "request_computer_control",
+  "move_chat",
+  "restart_harness",
+  "suggest_mode",
+  "complete_goal",
+  "update_goal_progress",
+]);
+
+// Codex accepts deferred tools only inside a namespace. Calls still name the
+// tool itself, so dispatch does not change.
+export function codexDynamicTools(tools) {
+  const loaded = tools.filter((t) => !CODEX_DEFERRED_TOOLS.has(t.name)),
+    deferred = tools.filter((t) => CODEX_DEFERRED_TOOLS.has(t.name));
+  return [
+    ...loaded.map((t) => ({ type: "function", ...t })),
+    ...(deferred.length
+      ? [{
+          type: "namespace",
+          name: "harness",
+          description:
+            "Less frequent Harness tools: watches for a command, a file or a pull request, cancelling a watch, timers, pausing a Goal for the owner, Goal phases and completion, mode suggestions, moving the chat, computer control and restarting Harness.",
+          tools: deferred.map((t) => ({ type: "function", ...t, deferLoading: true })),
+        }]
+      : []),
+  ];
+}
+
+// Native extras Harness chats have not used: image generation and plugin
+// install suggestions. Each adds its schema to every thread start.
+export const CODEX_THREAD_FEATURES = {
+  "features.image_generation": false,
+  "features.tool_suggest": false,
+};
+
 export function checkCodexRoute(config) {
   // config/read includes the official default even when the user set no override.
   const endpoint = config?.chatgpt_base_url;
@@ -793,12 +838,10 @@ export async function runCodex(ctx, { open = openCodex, setupTimeoutMs = 180_000
         model_provider: "openai",
         forced_login_method: "chatgpt",
         service_tier: "default",
+        ...CODEX_THREAD_FEATURES,
         ...(ctx.automation && { "features.multi_agent": false }),
       },
-      dynamicTools: (ctx.tools ?? historyTools).map((t) => ({
-        type: "function",
-        ...t,
-      })),
+      dynamicTools: codexDynamicTools(ctx.tools ?? historyTools),
     };
     let response;
     if (ctx.session?.id) {
