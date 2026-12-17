@@ -38,6 +38,27 @@ export const ownerPauseTool = {
 export const OWNER_PAUSE_STOP =
   "Stop task work. Harness is closing this turn and will pause the Goal until the owner answers. Do not keep working.";
 
+// Harness writes this card itself when a waiting Goal's watcher results
+// cannot wake it, so a Goal never waits on the owner without asking.
+export const HOST_OWNER_PAUSE =
+  "Let this Goal continue. Harness could not resume it automatically.";
+
+export function hostOwnerPause(previous, line) {
+  const lines = previous?.startsWith(HOST_OWNER_PAUSE)
+    ? previous.split("\n").filter((item) => item.startsWith("- "))
+    : [];
+  const item = `- ${line.replace(/\s+/g, " ").trim()}`.slice(0, 600);
+  if (!lines.includes(item)) lines.push(item);
+  const head = [
+    HOST_OWNER_PAUSE,
+    "Choose I've done this to resume the Goal. It reviews these results first:",
+    "",
+  ];
+  while (lines.length > 1 && [...head, ...lines].join("\n").length > OWNER_PAUSE_STATEMENT_MAX)
+    lines.shift();
+  return [...head, ...lines].join("\n");
+}
+
 export function checkOwnerPause(input) {
   const statement =
     typeof input?.statement === "string" ? input.statement.trim() : "";
@@ -102,7 +123,9 @@ export function ownerAnswerPrompt(statement, answer) {
             : `The owner wrote:\n${answer.reason}`;
   return [
     "The owner answered the pause that was blocking this Goal. Continue the objective from saved progress and do not repeat completed work.",
-    "You asked the owner to:",
+    statement.startsWith(HOST_OWNER_PAUSE)
+      ? "Harness asked the owner to let the Goal continue after watcher results could not resume it. Review these results with list_watches before continuing:"
+      : "You asked the owner to:",
     statement,
     "Answer:",
     line,

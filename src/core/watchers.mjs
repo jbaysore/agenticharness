@@ -11,6 +11,10 @@ import {
   timerDeadline,
   validateReviewTiming,
 } from "./watch-tools.mjs";
+import { HOST_OWNER_PAUSE, hostOwnerPause } from "./owner-pause.mjs";
+
+const WAKES_USED =
+  "Three automatic continuations have been used for this request. Continue manually to use more.";
 
 export const watching = (watch) =>
   ["registering", "pending", "settling", "retrying"].includes(watch.status);
@@ -1506,14 +1510,13 @@ ${watch.continuation}`;
       }
       const actionId =
         !reason && (review ? receipt : this.records.reserve(watch));
-      if (!reason && !actionId)
-        reason =
-          "Three automatic continuations have been used for this request. Continue manually to use more.";
+      if (!reason && !actionId) reason = WAKES_USED;
       if (reason) {
         watch.delivery = "blocked";
         watch.armed = false;
         watch.reason = reason;
         watch.deliveryReason = reason;
+        this.askOwner(watch, reason);
         this.save(watch);
         continue;
       }
@@ -1543,9 +1546,52 @@ ${watch.continuation}`;
         watch.armed = false;
         watch.reason = `Automatic follow-up did not start: ${error.message}`;
         watch.deliveryReason = watch.reason;
+        this.askOwner(watch, watch.reason);
         this.save(watch);
       }
     }
+  }
+  // A waiting Goal never stops on the owner silently: when Harness cannot wake
+  // it with a watcher result, the owner card asks them to let it continue.
+  // Usage stops have their own notice, and the agent's own card stays as is.
+  askOwner(watch, reason) {
+    const chat = this.store.conversation(watch.chatId);
+    if (
+      !chat ||
+      chat.mode !== "goal" ||
+      chat.archived_at ||
+      chat.usage_stopped_at ||
+      this.controller.active.has(chat.id)
+    )
+      return;
+    const goal = chat.sessions[watch.provider]?.goal;
+    const previous =
+      goal?.status === "owner" ? goal.ownerPause?.statement : null;
+    if (goal?.status !== "waiting" && !previous?.startsWith(HOST_OWNER_PAUSE))
+      return;
+    // Another armed watcher can still wake the Goal, unless the wakes are spent.
+    if (
+      reason !== WAKES_USED &&
+      this.records
+        .list(chat.id)
+        .some(
+          (w) =>
+            w.id !== watch.id &&
+            w.armed &&
+            (watching(w) || w.delivery === "pending"),
+        )
+    )
+      return;
+    const result = this.displayText(watch.id).replace(
+      /\. (Continuing the task|Rechecking what CI to watch)\.$/,
+      "",
+    );
+    this.store.setGoalState(chat.id, watch.provider, goal.runId, "owner", undefined, {
+      statement: hostOwnerPause(
+        previous,
+        `${result}${watch.url ? ` (${watch.url})` : ""}. ${reason}`,
+      ),
+    });
   }
   waitingDelivery(watch, reason) {
     if (watch.deliveryReason === reason) return;

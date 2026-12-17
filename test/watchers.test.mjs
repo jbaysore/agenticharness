@@ -1003,6 +1003,48 @@ test("watcher-triggered agents run independently across chats and each request c
   }
 });
 
+test("a Goal whose watcher result cannot wake it waits on the owner card, not silently", async () => {
+  const f = fixture({ mode: "goal" });
+  try {
+    const texts = [];
+    f.controller.runners.codex = async (ctx) => {
+      texts.push(ctx);
+      return { status: "completed" };
+    };
+    const w = f.register({ resumeOn: ["complete"], continuation: "Assess CI." });
+    const origin = f.controller.active.get(f.chat.id).run;
+    f.store.setGoalState(f.chat.id, "codex", origin.id, "waiting", "Ship passing CI");
+    const saved = f.store.watchStore.get(w.id);
+    for (let n = 0; n < 3; n++) {
+      const spent = { ...saved, id: randomUUID(), key: "spent:" + n };
+      f.store.watchStore.save(spent);
+      assert.ok(f.store.watchStore.reserve(spent));
+      spent.status = "stopped";
+      f.store.watchStore.save(spent);
+    }
+    f.arm(w);
+    f.result = terminal("success");
+    await f.controller.watchers.tick();
+    f.advance();
+    await f.controller.watchers.tick();
+    assert.equal(texts.length, 0);
+    const goal = f.store.conversation(f.chat.id).sessions.codex.goal;
+    assert.equal(goal.status, "owner");
+    assert.match(goal.ownerPause.statement, /^Let this Goal continue\./);
+    assert.match(goal.ownerPause.statement, /CI success for owner\/repo at aaaaaaaa \(https:/);
+    assert.match(goal.ownerPause.statement, /Three automatic continuations/);
+    assert.doesNotMatch(goal.ownerPause.statement, /Continuing the task/);
+    f.controller.answerOwnerPause(f.chat.id, { actionId: randomUUID(), choice: "done" });
+    await finishRuns(f.controller);
+    assert.equal(texts.length, 1);
+    assert.equal(texts[0].resumeGoal, true);
+    assert.match(texts[0].text, /Harness asked the owner to let the Goal continue/);
+    assert.match(texts[0].text, /CI success for owner\/repo/);
+  } finally {
+    await f.close();
+  }
+});
+
 test("timer deadlines accept explicit offsets and reject invalid or elapsed times", () => {
   const now = Date.parse("2026-12-02T15:00:00Z");
   const until = "2026-12-03T10:15:00-06:00";
