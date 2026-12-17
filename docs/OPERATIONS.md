@@ -620,7 +620,7 @@ the turn, and Harness resumes it after the deadline without using model
 calls during the wait. A confirmed timer survives restarts. If Harness is
 offline at the deadline, it catches up on startup. The timer appears in
 the chat with its scheduled time and a cancel control. Timer wakes count
-toward the same three automatic continuations per request as other watches.
+toward the same automatic continuation limit per request as other watches.
 
 Harness can keep watching after an agent turn ends: GitHub CI, one pull request's
 review and merge state, a command the host started, and a file or log inside
@@ -732,7 +732,15 @@ hours, with a maximum of 24 hours.
 
 A watcher can start one follow-up, with three automatic continuations allowed
 per original user request and only one agent running in each chat at a
-time. Different chats can resume independently. Further results offer
+time. Goal chats have no fixed limit. After every fifth continuation, before
+the next one starts, a read-only worker on the Goal's provider (or the other
+subscription provider) checks whether the Goal is still making progress. It
+reads the objective, saved phases, each continuation's checkpoint and last
+reply, and recent Git history. If the Goal is progressing, the continuation
+starts with the verdict in its prompt. If it has stalled, or the check cannot
+run, Harness disarms the chat's watchers and pauses the Goal on a **Waiting on
+you** card with the worker's explanation. Answering the card resumes the Goal as
+a new request, so the count starts again. Different chats can resume independently. Further results offer
 **Continue with agent**. No provider switch or paid
 fallback occurs. Stop revokes wakeups; new user instructions or changed modes
 downgrade them to notifications. Archiving or moving the chat cancels watchers.

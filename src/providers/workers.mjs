@@ -4,6 +4,7 @@
 //   review: returns a decision from supplied context, with execution disabled
 //   plan-review: advises the user on one plan, with read-only file tools
 //   consult: a second opinion for a chat, reading the project as it needs
+//   progress-check: decides whether a Goal is still progressing, reading as it needs
 import { z } from "zod";
 import { createSdkMcpServer, tool, query } from "@anthropic-ai/claude-agent-sdk";
 import { AsyncQueue } from "../core/queue.mjs";
@@ -17,6 +18,10 @@ import {
 import { checkCodexRoute, openCodex } from "./codex.mjs";
 import { PLAN_REVIEW_PROMPT, PLAN_REVIEW_SCHEMA } from "../core/plan-review.mjs";
 import { CONSULT_PROMPT } from "../core/consult.mjs";
+import {
+  PROGRESS_CHECK_PROMPT,
+  PROGRESS_CHECK_SCHEMA,
+} from "../core/goal-progress-check.mjs";
 import { callReadOnlyFile, readOnlyFileTools } from "../core/openrouter-files.mjs";
 import {
   REVIEW_PROMPT,
@@ -28,6 +33,7 @@ export const workerPrompts = {
   "plan-review": PLAN_REVIEW_PROMPT,
   review: REVIEW_PROMPT,
   consult: CONSULT_PROMPT,
+  "progress-check": PROGRESS_CHECK_PROMPT,
   inline:
     "You answer one request from another coding agent using only the material in the message. Do not use tools. Quote file content verbatim with its line numbers; never paraphrase code or invent lines. Include whole logical blocks rather than fragments. If the material does not contain the answer, say so plainly. Do not ask questions.",
 };
@@ -38,6 +44,14 @@ export class WorkerUnavailable extends Error {
   unavailable = true;
 }
 const cancelled = () => new Error("The worker's task was cancelled");
+// Modes that answer with JSON, and modes that read the project through the
+// bounded repository tools.
+const schemas = {
+  review: REVIEW_SCHEMA,
+  "plan-review": PLAN_REVIEW_SCHEMA,
+  "progress-check": PROGRESS_CHECK_SCHEMA,
+};
+const boundedReads = new Set(["consult", "progress-check"]);
 
 // Both consultants use the same bounded repository tools, with no native
 // shell or filesystem access. Count calls even when they arrive in parallel.
@@ -71,11 +85,12 @@ export async function runClaudeWorker(
     usageForAccount = claudeUsageForAccount,
   } = {},
 ) {
-  const reviewing = ["review", "plan-review"].includes(mode),
-    restricted = reviewing || mode === "consult",
+  const schema = schemas[mode],
+    reviewing = Boolean(schema),
+    bounded = boundedReads.has(mode),
+    restricted = reviewing || bounded,
     consultTools = readOnlyFileTools.map((t) => "mcp__repo__" + t.name),
-    readTools = ["Read", "Grep", "Glob"],
-    schema = mode === "plan-review" ? PLAN_REVIEW_SCHEMA : REVIEW_SCHEMA;
+    readTools = ["Read", "Grep", "Glob"];
   const input = new AsyncQueue();
   const options = baseOptions(cwd),
     q = queryFn({
@@ -91,22 +106,23 @@ export async function runClaudeWorker(
           "plan-review": readTools,
           inline: [],
           consult: [],
+          "progress-check": [],
         }[mode],
         includePartialMessages: false,
         persistSession: false,
         // A second opinion reads what it needs, but not the whole project.
         maxTurns: ["inline", "review"].includes(mode)
           ? 2
-          : mode === "consult"
+          : bounded
             ? 16
             : 40,
         ...(restricted && {
           ...(reviewing && { outputFormat: { type: "json_schema", schema } }),
           permissionMode: "dontAsk",
           mcpServers: {},
-          ...(mode === "consult" && {
+          ...(bounded && {
             strictMcpConfig: true,
-            allowedTools: consultTools,
+            allowedTools: reviewing ? [...consultTools, "StructuredOutput"] : consultTools,
             mcpServers: { repo: claudeConsultServer(consultReader(project, signal)) },
           }),
           plugins: [],
@@ -115,7 +131,7 @@ export async function runClaudeWorker(
         }),
         canUseTool: async (name, args) =>
           (reviewing && name === "StructuredOutput") ||
-          (mode === "consult" && consultTools.includes(name)) ||
+          (bounded && consultTools.includes(name)) ||
           (mode === "plan-review" && readTools.includes(name))
             ? { behavior: "allow", updatedInput: args }
             : { behavior: "deny", message: "This worker is read-only." },
@@ -161,7 +177,7 @@ export async function runClaudeWorker(
         event.message?.content?.some(
           (block) =>
             block.type === "tool_use" && !(reviewing && block.name === "StructuredOutput") &&
-            !(mode === "consult" && consultTools.includes(block.name)) &&
+            !(bounded && consultTools.includes(block.name)) &&
             !(mode === "plan-review" && readTools.includes(block.name)),
         )
       )
@@ -223,10 +239,10 @@ export async function runCodexWorker(
   { cwd, model, effort, task, signal, mode = "inline", project = { path: cwd } },
   { open = openCodex } = {},
 ) {
-  const reviewing = ["review", "plan-review"].includes(mode),
-    restricted = reviewing || mode === "consult",
-    canRead = mode === "plan-review" || mode === "consult",
-    read = mode === "consult"
+  const reviewing = Boolean(schemas[mode]),
+    restricted = reviewing || boundedReads.has(mode),
+    canRead = mode === "plan-review" || boundedReads.has(mode),
+    read = boundedReads.has(mode)
       ? consultReader(project, signal)
       : (name, input) => callReadOnlyFile(project, signal, name, input),
     rpc = await open(cwd, { signal, purpose: mode });
@@ -356,7 +372,7 @@ export async function runCodexWorker(
         model,
         effort: effort || undefined,
         serviceTierForTurn: "default",
-        ...(reviewing && { outputSchema: mode === "plan-review" ? PLAN_REVIEW_SCHEMA : REVIEW_SCHEMA }),
+        ...(reviewing && { outputSchema: schemas[mode] }),
         input: [{ type: "text", text: task }],
       })
     ).turn.id;

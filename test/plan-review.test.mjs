@@ -544,3 +544,69 @@ test("Codex consultant inherits reviewer restrictions without its output schema"
     /attempted to use a tool/,
   );
 });
+
+test("Goal progress checks answer with a verdict and may only read the project", async () => {
+  const { PROGRESS_CHECK_SCHEMA } = await import("../src/core/goal-progress-check.mjs");
+  const verdict = { progressing: true, explanation: "CI moved from failing to passing." };
+  let options;
+  const q = {
+    close() {},
+    interrupt: async () => {},
+    async *[Symbol.asyncIterator]() {
+      await q.prompt.next();
+      yield {
+        type: "assistant",
+        message: { content: [{ type: "tool_use", name: "mcp__repo__read_file", input: {} }] },
+      };
+      yield { type: "result", is_error: false, structured_output: verdict, modelUsage: {} };
+    },
+  };
+  const claude = await runClaudeWorker(
+    {
+      cwd: process.cwd(),
+      model: "claude-model",
+      task: "Check progress",
+      mode: "progress-check",
+      signal: new AbortController().signal,
+    },
+    {
+      queryFn: (args) => {
+        options = args.options;
+        q.prompt = args.prompt;
+        return q;
+      },
+      baseOptions: () => ({ settings: {} }),
+      readAuth: async () => ({}),
+      readUsage: async () => ({}),
+      usageForAccount: () => ({ read: async () => ({ reason: null }) }),
+      pollIntervalMs: 60_000,
+    },
+  );
+  assert.deepEqual(JSON.parse(claude.text), verdict);
+  assert.deepEqual(options.tools, []);
+  assert.deepEqual(options.outputFormat, { type: "json_schema", schema: PROGRESS_CHECK_SCHEMA });
+  assert.ok(options.allowedTools.includes("StructuredOutput"));
+  for (const name of ["mcp__repo__read_file", "StructuredOutput"])
+    assert.equal((await options.canUseTool(name, {})).behavior, "allow");
+  for (const name of ["Read", "Edit", "Bash"])
+    assert.equal((await options.canUseTool(name, {})).behavior, "deny");
+
+  const rpc = new FakeCodex();
+  await runCodexWorker(
+    {
+      cwd: process.cwd(),
+      model: "codex-model",
+      task: "Check progress",
+      mode: "progress-check",
+      signal: new AbortController().signal,
+    },
+    { open: async () => rpc },
+  );
+  const thread = rpc.calls.find((c) => c.method === "thread/start").params;
+  assert.equal(thread.sandbox, "read-only");
+  assert.ok(thread.dynamicTools.length);
+  assert.deepEqual(
+    rpc.calls.find((c) => c.method === "turn/start").params.outputSchema,
+    PROGRESS_CHECK_SCHEMA,
+  );
+});

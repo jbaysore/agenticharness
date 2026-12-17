@@ -59,6 +59,30 @@ export function hostOwnerPause(previous, line) {
   return [...head, ...lines].join("\n");
 }
 
+// Harness writes this card when the progress check finds a Goal has stalled
+// across its automatic continuations.
+export const HOST_PROGRESS_PAUSE = "Goal paused: it stopped making progress.";
+
+export function progressPause(explanation, { continuations, by, checkpoints = [] }) {
+  const head = [
+    HOST_PROGRESS_PAUSE,
+    by
+      ? `After ${continuations} automatic continuations, a progress check by ${by} found the Goal is not making progress:`
+      : `After ${continuations} automatic continuations, Harness could not confirm the Goal is still making progress:`,
+    "",
+    explanation.trim(),
+    "",
+    "Choose I've done this to resume it as is, or Other to tell it what to do differently.",
+  ];
+  const recent = checkpoints
+    .map((c) => `- ${c.replace(/\s+/g, " ").trim().slice(0, 300)}`)
+    .filter((c) => c.length > 2);
+  const lines = recent.length ? ["", "Recent checkpoints:", ...recent] : [];
+  while (lines.length > 3 && [...head, ...lines].join("\n").length > OWNER_PAUSE_STATEMENT_MAX)
+    lines.splice(2, 1);
+  return [...head, ...lines].join("\n").slice(0, OWNER_PAUSE_STATEMENT_MAX);
+}
+
 export function checkOwnerPause(input) {
   const statement =
     typeof input?.statement === "string" ? input.statement.trim() : "";
@@ -125,7 +149,9 @@ export function ownerAnswerPrompt(statement, answer) {
     "The owner answered the pause that was blocking this Goal. Continue the objective from saved progress and do not repeat completed work.",
     statement.startsWith(HOST_OWNER_PAUSE)
       ? "Harness asked the owner to let the Goal continue after watcher results could not resume it. Review these results with list_watches before continuing:"
-      : "You asked the owner to:",
+      : statement.startsWith(HOST_PROGRESS_PAUSE)
+        ? "Harness paused this Goal because a progress check found it was not making progress. Address the explanation below before continuing, and do not repeat the stalled approach:"
+        : "You asked the owner to:",
     statement,
     "Answer:",
     line,

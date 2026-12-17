@@ -11,10 +11,21 @@ import {
   timerDeadline,
   validateReviewTiming,
 } from "./watch-tools.mjs";
-import { HOST_OWNER_PAUSE, hostOwnerPause } from "./owner-pause.mjs";
+import {
+  HOST_OWNER_PAUSE,
+  hostOwnerPause,
+  progressPause,
+} from "./owner-pause.mjs";
+import {
+  checkGoalProgress,
+  PROGRESS_CHECK_EVERY,
+} from "./goal-progress-check.mjs";
 
 const WAKES_USED =
   "Three automatic continuations have been used for this request. Continue manually to use more.";
+const CHECKING_PROGRESS = "Checking that the Goal is still making progress.";
+const NO_PROGRESS =
+  "A progress check found the Goal is not making progress. It waits for the owner.";
 
 export const watching = (watch) =>
   ["registering", "pending", "settling", "retrying"].includes(watch.status);
@@ -87,6 +98,7 @@ export class Watchers {
     this.inFlight = new Map();
     this.startingCommands = new Set();
     this.pendingStops = new Set();
+    this.progressChecks = new Map();
     this.started = false;
     this.closed = false;
     this.abort = new AbortController();
@@ -1468,6 +1480,7 @@ ${watch.continuation}`;
       }
       // Reviews have their own receipts and do not use the three wakes that
       // results get; review intervals and the original watch expiry bound them.
+      // A Goal's result wakes are unlimited and supervised by progress checks.
       const review = reviewing(watch);
       const receipt = review
         ? `watch-${watch.id}-review-${watch.reviews}`
@@ -1508,8 +1521,34 @@ ${watch.continuation}`;
         automation = gate?.job;
         if (!automation) reason = "The scheduled follow-up is no longer authorized.";
       }
+      const supervised =
+        !review && watch.mode === "goal" && !watch.automationId;
+      let note = "";
+      if (!reason && supervised && !this.records.reserved(watch)) {
+        const used = this.records.wakeCount(watch.rootId);
+        if (used && used % PROGRESS_CHECK_EVERY === 0) {
+          const check = this.records.progressCheck(watch.rootId, used);
+          if (!check) {
+            this.startProgressCheck(watch, used);
+            this.waitingDelivery(watch, CHECKING_PROGRESS);
+            continue;
+          }
+          if (!check.progressing) {
+            this.pauseForNoProgress(watch, check, used);
+            continue;
+          }
+          note = `A progress check after ${used} automatic continuations found the Goal is progressing: ${check.explanation}
+
+`;
+        }
+      }
       const actionId =
-        !reason && (review ? receipt : this.records.reserve(watch));
+        !reason &&
+        (review
+          ? receipt
+          : this.records.reserve(watch, {
+              limit: supervised ? Infinity : 3,
+            }));
       if (!reason && !actionId) reason = WAKES_USED;
       if (reason) {
         watch.delivery = "blocked";
@@ -1525,7 +1564,7 @@ ${watch.continuation}`;
           watch.chatId,
           {
             actionId,
-            text: this.prompt(watch),
+            text: note + this.prompt(watch),
             provider: watch.provider,
             model: watch.model,
             effort: watch.effort,
@@ -1593,6 +1632,62 @@ ${watch.continuation}`;
       ),
     });
   }
+  // One read-only worker per checkpoint. Its verdict is saved before any wake
+  // continues, so a restart reuses it instead of asking again.
+  startProgressCheck(watch, at) {
+    const key = `${watch.rootId}:${at}`;
+    if (this.progressChecks.has(key)) return;
+    const chat = this.store.conversation(watch.chatId);
+    const job = Promise.resolve()
+      .then(() =>
+        checkGoalProgress({
+          controller: this.controller,
+          chat,
+          watch,
+          signal: this.abort.signal,
+        }),
+      )
+      .catch((error) => ({
+        progressing: false,
+        explanation: `The progress check failed (${error.message}), so Harness paused the Goal instead of continuing unchecked.`,
+      }))
+      .then((result) => {
+        if (!this.closed)
+          this.records.saveProgressCheck(watch.rootId, at, result, this.now());
+      })
+      .catch((error) => this.report(error))
+      .finally(() => {
+        this.progressChecks.delete(key);
+        if (!this.closed) this.kick();
+      });
+    this.progressChecks.set(key, job);
+  }
+  // A stalled Goal stops here: no watcher may resume it behind the owner's
+  // back, and the owner card carries the checker's explanation.
+  pauseForNoProgress(watch, check, at) {
+    watch.delivery = "blocked";
+    watch.armed = false;
+    watch.reason = NO_PROGRESS;
+    watch.deliveryReason = NO_PROGRESS;
+    this.save(watch);
+    this.invalidate(watch.chatId, NO_PROGRESS);
+    const chat = this.store.conversation(watch.chatId);
+    const goal = chat?.sessions[watch.provider]?.goal;
+    if (!chat || !goal || chat.mode !== "goal" || this.controller.active.has(chat.id))
+      return;
+    const checkpoints = [...this.records.wakes(watch.rootId), watch]
+      .map((w) => w.checkpoint)
+      .filter(Boolean)
+      .slice(-3);
+    this.store.setGoalState(chat.id, watch.provider, goal.runId, "owner", undefined, {
+      statement: progressPause(check.explanation, {
+        continuations: at,
+        by: check.checker,
+        checkpoints,
+      }),
+    });
+    this.controller.event(chat.id, null, "chat", this.store.conversation(chat.id));
+  }
   waitingDelivery(watch, reason) {
     if (watch.deliveryReason === reason) return;
     watch.deliveryReason = reason;
@@ -1615,6 +1710,10 @@ ${watch.continuation}`;
     this.closed = true;
     clearTimeout(this.timer);
     this.abort.abort();
-    await Promise.allSettled([...this.inFlight.values(), ...this.pendingStops]);
+    await Promise.allSettled([
+      ...this.inFlight.values(),
+      ...this.pendingStops,
+      ...this.progressChecks.values(),
+    ]);
   }
 }

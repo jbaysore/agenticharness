@@ -1014,15 +1014,9 @@ test("a Goal whose watcher result cannot wake it waits on the owner card, not si
     const w = f.register({ resumeOn: ["complete"], continuation: "Assess CI." });
     const origin = f.controller.active.get(f.chat.id).run;
     f.store.setGoalState(f.chat.id, "codex", origin.id, "waiting", "Ship passing CI");
-    const saved = f.store.watchStore.get(w.id);
-    for (let n = 0; n < 3; n++) {
-      const spent = { ...saved, id: randomUUID(), key: "spent:" + n };
-      f.store.watchStore.save(spent);
-      assert.ok(f.store.watchStore.reserve(spent));
-      spent.status = "stopped";
-      f.store.watchStore.save(spent);
-    }
     f.arm(w);
+    f.controller.providers[0].models.push({ id: "other", efforts: [] });
+    f.store.updateConversation(f.chat.id, { model: "other" });
     f.result = terminal("success");
     await f.controller.watchers.tick();
     f.advance();
@@ -1032,7 +1026,7 @@ test("a Goal whose watcher result cannot wake it waits on the owner card, not si
     assert.equal(goal.status, "owner");
     assert.match(goal.ownerPause.statement, /^Let this Goal continue\./);
     assert.match(goal.ownerPause.statement, /CI success for owner\/repo at aaaaaaaa \(https:/);
-    assert.match(goal.ownerPause.statement, /Three automatic continuations/);
+    assert.match(goal.ownerPause.statement, /mode or model changed/);
     assert.doesNotMatch(goal.ownerPause.statement, /Continuing the task/);
     f.controller.answerOwnerPause(f.chat.id, { actionId: randomUUID(), choice: "done" });
     await finishRuns(f.controller);
@@ -1040,6 +1034,146 @@ test("a Goal whose watcher result cannot wake it waits on the owner card, not si
     assert.equal(texts[0].resumeGoal, true);
     assert.match(texts[0].text, /Harness asked the owner to let the Goal continue/);
     assert.match(texts[0].text, /CI success for owner\/repo/);
+  } finally {
+    await f.close();
+  }
+});
+
+// Spend automatic continuations on a watch's request, as earlier wakes would.
+function spendWakes(f, watch, count) {
+  const saved = f.store.watchStore.get(watch.id);
+  for (let n = 0; n < count; n++) {
+    const spent = {
+      ...saved,
+      id: randomUUID(),
+      key: "spent:" + n,
+      checkpoint: "Waiting for CI again.",
+    };
+    f.store.watchStore.save(spent);
+    assert.ok(f.store.watchStore.reserve(spent, { limit: Infinity }));
+    spent.status = "stopped";
+    f.store.watchStore.save(spent);
+  }
+}
+
+function goalFixture(spent, verdict) {
+  const f = fixture({ mode: "goal" });
+  const texts = [],
+    checks = [];
+  f.controller.runners.codex = async (ctx) => {
+    texts.push(ctx);
+    return { status: "completed" };
+  };
+  f.controller.workers.codex = async (input) => {
+    checks.push(input);
+    if (verdict instanceof Error) throw verdict;
+    return { text: JSON.stringify(verdict) };
+  };
+  const w = f.register({ resumeOn: ["complete"], continuation: "Assess CI." });
+  const origin = f.controller.active.get(f.chat.id).run;
+  f.store.setGoalState(f.chat.id, "codex", origin.id, "waiting", "Ship passing CI");
+  spendWakes(f, w, spent);
+  f.arm(w);
+  f.result = terminal("success");
+  const settle = async () => {
+    await f.controller.watchers.tick();
+    f.advance();
+    await f.controller.watchers.tick();
+    await Promise.all(f.controller.watchers.progressChecks.values());
+    await f.controller.watchers.tick();
+    await finishRuns(f.controller);
+  };
+  return { f, w, texts, checks, settle };
+}
+
+test("Goal continuations are not capped at three", async () => {
+  const { f, texts, checks, settle } = goalFixture(3);
+  try {
+    await settle();
+    assert.equal(texts.length, 1);
+    assert.equal(checks.length, 0);
+    assert.equal(f.store.conversation(f.chat.id).sessions.codex.goal.status !== "owner", true);
+    assert.equal(f.store.watchStore.wakeCount(f.store.watchStore.list(f.chat.id)[0].rootId), 4);
+  } finally {
+    await f.close();
+  }
+});
+
+test("after five Goal continuations a progress check lets a progressing Goal continue", async () => {
+  const { f, texts, checks, settle } = goalFixture(5, {
+    progressing: true,
+    explanation: "Two phases finished and CI moved from failing to passing.",
+  });
+  try {
+    await settle();
+    assert.equal(checks.length, 1);
+    assert.equal(checks[0].mode, "progress-check");
+    assert.match(checks[0].task, /Ship passing CI/);
+    assert.match(checks[0].task, /5 automatic continuations so far/);
+    assert.match(checks[0].task, /Waiting for CI again\./);
+    assert.equal(texts.length, 1);
+    assert.match(
+      texts[0].text,
+      /^A progress check after 5 automatic continuations found the Goal is progressing: Two phases finished/,
+    );
+    await f.controller.watchers.tick();
+    assert.equal(checks.length, 1);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a stalled Goal pauses for the owner with the checker's explanation", async () => {
+  const { f, w, checks, texts, settle } = goalFixture(5, {
+    progressing: false,
+    explanation: "Each continuation reran the same failing test without changing code.",
+  });
+  try {
+    f.begin();
+    const other = f.register({
+      commit: "c".repeat(40),
+      resumeOn: ["complete"],
+      continuation: "Assess the other CI.",
+    });
+    f.store.watchStore.save({
+      ...f.store.watchStore.get(other.id),
+      rootId: f.store.watchStore.get(w.id).rootId,
+    });
+    f.arm(other);
+    await settle();
+    assert.equal(checks.length, 1);
+    assert.equal(texts.length, 0);
+    const goal = f.store.conversation(f.chat.id).sessions.codex.goal;
+    assert.equal(goal.status, "owner");
+    assert.match(goal.ownerPause.statement, /^Goal paused: it stopped making progress\./);
+    assert.match(goal.ownerPause.statement, /same failing test without changing code/);
+    assert.match(goal.ownerPause.statement, /After 5 automatic continuations, a progress check by Codex/);
+    assert.equal(f.store.watchStore.get(other.id).armed, false);
+    f.controller.answerOwnerPause(f.chat.id, {
+      actionId: randomUUID(),
+      choice: "other",
+      reason: "Fix the flaky test first.",
+    });
+    await finishRuns(f.controller);
+    assert.equal(texts.length, 1);
+    assert.match(texts[0].text, /a progress check found it was not making progress/);
+    assert.match(texts[0].text, /Fix the flaky test first/);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a Goal pauses when its progress check cannot run", async () => {
+  const { f, texts, settle } = goalFixture(10, new Error("worker offline"));
+  try {
+    await settle();
+    assert.equal(texts.length, 0);
+    const goal = f.store.conversation(f.chat.id).sessions.codex.goal;
+    assert.equal(goal.status, "owner");
+    assert.match(
+      goal.ownerPause.statement,
+      /could not confirm the Goal is still making progress:\n\nThe progress check failed \(worker offline\)/,
+    );
   } finally {
     await f.close();
   }
