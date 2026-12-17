@@ -1,4 +1,4 @@
-const live = (watch) =>
+export const liveWatch = (watch) =>
   ["registering", "pending", "settling", "retrying"].includes(watch.status);
 
 // A finished watch card sits where the chat was when it was registered: just
@@ -11,7 +11,7 @@ export function placeWatches(messages = [], watches = []) {
   const placed = new Map();
   for (const watch of watches) {
     let key = null;
-    if (!live(watch) && Number.isFinite(watch.createdAt))
+    if (!liveWatch(watch) && Number.isFinite(watch.createdAt))
       for (const m of times) if (m.at <= watch.createdAt) key = m.id;
     placed.set(key, [...(placed.get(key) ?? []), watch]);
   }

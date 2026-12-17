@@ -12,6 +12,7 @@ import { installListCopy } from "./list-copy.mjs";
 import { mergeContextSnapshots } from "./context.mjs";
 import { createTurnSound } from "./turn-sound.mjs";
 import { Icon, Mark, Modal } from "./components.jsx";
+import { MissionControl } from "./mission-control.jsx";
 import { ChatPane } from "./chat-pane.jsx";
 import { ChatRow } from "./chat-row.jsx";
 import {
@@ -31,6 +32,7 @@ import { readPendingRestart, useRestartProgress } from "./restart-progress.jsx";
 import {
   activeChats,
   attentionCount,
+  chatMarker,
   pinnedChats,
   recentChats,
   sidebarOrder,
@@ -54,6 +56,9 @@ import {
   closePane,
   focusedPane,
   focusPane,
+  occupied,
+  openMission,
+  openFromMission,
   initialPanes,
   movePane,
   openBeside,
@@ -374,12 +379,14 @@ function App() {
   // no reload; otherwise its pane shows a recent copy or a loading state until
   // the snapshot arrives.
   const openChat = useCallback(
-    async (id, beside = false, known = null) => {
+    async (id, beside = false, known = null, mission = null) => {
       const place = (chat) => {
         setView((current) =>
-          beside
-            ? openBeside(current, id, chat.project_id, limit.current)
-            : openInFocused(current, id, chat.project_id),
+          mission
+            ? openFromMission(current, id, chat.project_id, limit.current, mission.replace)
+            : beside
+              ? openBeside(current, id, chat.project_id, limit.current)
+              : openInFocused(current, id, chat.project_id),
         );
         const folder = folderOfChat(chat);
         setSelectedProject(folder);
@@ -474,7 +481,7 @@ function App() {
     history.replaceState({}, "", toSearch(view));
     savePanes(view);
     saveLayout(view);
-  }, [openIds.join(","), terminalIds.join(","), view.focused, ready]);
+  }, [openIds.join(","), terminalIds.join(","), view.panes.map(p => p.key).join(","), view.focused, ready]);
   // A terminal nothing was ever run in is dropped when its pane goes away.
   const previousTerminals = useRef([]);
   useEffect(() => {
@@ -553,7 +560,7 @@ function App() {
           layoutChats = layout.items.map((item) => item.chatId).filter(Boolean),
           rebuilt =
             (!linked.length || linked.join() === layoutChats.join()) &&
-            layout.items.some((item) => item.terminalId)
+            layout.items.some((item) => item.terminalId || item.mission)
               ? restoreLayout(
                   [...unsent.map((chatId) => ({ chatId })), ...layout.items],
                   layout.focused + unsent.length,
@@ -720,6 +727,7 @@ function App() {
     stream.onerror = () => setOnline(false);
     stream.addEventListener("resync", async (event) => {
       lastEvent.current = JSON.parse(event.data).lastEventId;
+      window.dispatchEvent(new CustomEvent("harness-activity", {detail:{type:"resync"}}));
       await refresh();
       await Promise.all([...tracked.current].map((id) => reload(id)));
     });
@@ -783,6 +791,14 @@ function App() {
         setBrowserUnseen(true);
       if (["run", "reliability-update", "reliability-transition"].includes(e.type) || (e.type === "context-usage" && e.payload.state === "compacting"))
         window.dispatchEvent(new CustomEvent("harness-reliability", { detail: e }));
+      window.dispatchEvent(new CustomEvent("harness-activity", { detail: e }));
+      if (e.type === "goal-progress")
+        setState((s) => ({
+          ...s,
+          conversations: s.conversations.map((c) =>
+            c.id === e.conversationId ? { ...c, goalProgress: e.payload } : c,
+          ),
+        }));
       if (!tracked.current.has(e.conversationId)) return;
       if (e.type === "goal-progress" && e.id > (floors.current[e.conversationId] ?? 0))
         setChats((all) => {
@@ -870,7 +886,6 @@ function App() {
         !read
       )
         reload(e.conversationId).catch(report);
-      window.dispatchEvent(new CustomEvent("harness-activity", { detail: e }));
     };
     return () => stream.close();
   }, [ready]);
@@ -923,7 +938,7 @@ function App() {
         (chats[p.chatId]?.project_id ?? (p.projectId || selectedProject)),
     );
   // The work panel and breadcrumb follow whichever pane has focus.
-  const project = paneProject(current);
+  const project = paneProject(current.mission ? { projectId: selectedProject } : current);
   useEffect(() => {
     if (project)
       setSelectedProject(project.scratch ? NO_DIRECTORY : project.id);
@@ -941,8 +956,21 @@ function App() {
         .finally(() => marking.current.delete(id));
     }
   }, [windowVisible, shownIds.join(","), state.conversations]);
+  const showMission = useCallback(() => {
+    setView(v => openMission(v, limit.current));
+    setSidebar(false);
+    requestAnimationFrame(() => {
+      const pane = live.current.view.panes.find((p) => p.mission);
+      if (pane) paneRefs.current[pane.key]?.focus();
+    });
+  }, []);
   useEffect(() => {
     const jump = (event) => {
+      if (event.altKey && !event.ctrlKey && !event.metaKey && event.key.toLowerCase() === "m") {
+        event.preventDefault();
+        showMission();
+        return;
+      }
       const target = event.altKey && shown[Number(event.key) - 1];
       if (!target || event.ctrlKey || event.metaKey) return;
       event.preventDefault();
@@ -964,14 +992,16 @@ function App() {
     recentLimit = folderLimits.recents ?? INITIAL_CHAT_LIMIT,
     projectNameOf = (c) =>
       state.projects.find((p) => p.id === c.project_id)?.name,
+    needs = state.conversations.filter(
+      (c) => !c.archived_at && ["owner", "approval", "usage"].includes(chatMarker(c)),
+    ).length,
     attention = attentionCount(state.conversations) + (state.automations?.unread ?? 0),
     foldersOpen = openFolderIds(expandedFolders, selectedProject);
   useEffect(() => {
     document.title =
       (attention ? `(${attention}) ` : "") + "Harness — Your coding workspace";
   }, [attention]);
-  const occupied = (p) => !!(p.chatId || p.terminalId),
-    sessions = state.terminals ?? [],
+  const sessions = state.terminals ?? [],
     groups = terminalGroups(sessions),
     groupOf = (p) => groups.find((g) => g.id === p.terminalId),
     currentGroup = groupOf(current);
@@ -1307,6 +1337,11 @@ function App() {
             <Icon name="chevron" size={13} />
           </ShellMenu>
         </div>
+        <button className="sidebar-action" onClick={showMission} title="Mission control (Alt+M)" aria-keyshortcuts="Alt+M">
+          <Icon name="radar" />
+          Mission control
+          {needs > 0 && <span className="mission-badge">{needs}</span>}
+        </button>
         <button className="sidebar-action" onClick={() => setModal("search")}>
           <Icon name="search" />
           Search conversations
@@ -1611,9 +1646,11 @@ function App() {
             <span>{project?.name ?? "No directory"}</span>
             <b>/</b>
             <strong>
-              {current.terminalId
-                ? (currentGroup?.title ?? "Terminal")
-                : (chat?.title ?? "New conversation")}
+              {current.mission
+                ? "Mission control"
+                : current.terminalId
+                  ? (currentGroup?.title ?? "Terminal")
+                  : (chat?.title ?? "New conversation")}
             </strong>
           </div>
           <UsageGlance
@@ -1736,7 +1773,23 @@ function App() {
         )}
         <div className={"pane-strip" + (shown.length === 4 ? " quad" : "")}>
           {shown.map((p) =>
-            p.terminalId ? (
+            p.mission ? (
+              <MissionControl
+                key={p.key}
+                ref={(handle) => {
+                  if (handle) paneRefs.current[p.key] = handle;
+                  else delete paneRefs.current[p.key];
+                }}
+                state={state}
+                needs={needs}
+                focused={p.key === current.key}
+                headerDrag={shown.length > 1 ? paneHeaderDrag(p.key) : undefined}
+                dropTarget={paneDrop === p.key}
+                onFocus={() => setView(v => focusPane(v, p.key))}
+                onClose={() => setView(v => closePane(v, p.key, selectedProject))}
+                onOpenChat={(id, replace) => action(() => openChat(id, false, null, {replace}))()}
+              />
+            ) : p.terminalId ? (
               <TerminalSession
                 key={p.key}
                 ref={(handle) => {

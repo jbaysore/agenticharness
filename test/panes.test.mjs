@@ -11,7 +11,9 @@ import {
   maxPanes,
   movePane,
   openBeside,
+  openFromMission,
   openInFocused,
+  openMission,
   openTerminal,
   parseSearch,
   readLayout,
@@ -258,4 +260,67 @@ test("a layout with terminals comes back in order and drops what is gone", () =>
     items: [],
     focused: 0,
   });
+});
+test("mission control opens once, beside the focused pane when there is room", () => {
+  let state = openMission(initialPanes());
+  assert.equal(state.panes.length, 1);
+  assert.equal(focusedPane(state).mission, true);
+  assert.equal(toSearch(state), "/");
+  state = openInFocused(openBeside(state, "a"), "a");
+  state = openMission(state);
+  assert.equal(state.panes.length, 2);
+  assert.equal(focusedPane(state).mission, true);
+  state = openInFocused(initialPanes(["a"]), "a");
+  state = openMission(state, 1);
+  assert.deepEqual(
+    state.panes.map((p) => p.mission),
+    [true],
+  );
+  state = openMission(openInFocused(initialPanes(), "a"));
+  assert.equal(
+    openMission(focusPane(state, state.panes[0].key)).panes.length,
+    2,
+  );
+});
+test("a chat picked in mission control opens beside it, then takes a neighbour", () => {
+  let state = openMission(initialPanes());
+  const mission = state.panes[0].key;
+  state = openFromMission(state, "a");
+  assert.deepEqual(chats(state), [null, "a"]);
+  assert.equal(focusedPane(state).chatId, "a");
+  state = openFromMission(focusPane(state, mission), "a");
+  assert.equal(state.panes.length, 2);
+  assert.equal(focusedPane(state).chatId, "a");
+  state = openFromMission(state, "b", "", 2);
+  assert.deepEqual(chats(state), [null, "b"]);
+  assert.equal(state.panes[0].key, mission);
+  // A narrow window may still have another pane hidden after a resize.
+  const narrow = openFromMission(state, "mobile", "", 1);
+  assert.deepEqual(chats(narrow), ["mobile", "b"]);
+  state = openFromMission(state, "c", "", 2, true);
+  assert.deepEqual(chats(state), ["c", "b"]);
+  assert.equal(
+    state.panes.some((p) => p.mission),
+    false,
+  );
+  state = openFromMission(openMission(initialPanes()), "d", "", 1);
+  assert.deepEqual(chats(state), ["d"]);
+});
+test("mission control is part of the remembered layout", () => {
+  const storage = new Map(),
+    shim = {
+      getItem: (k) => storage.get(k) ?? null,
+      setItem: (k, v) => storage.set(k, v),
+    };
+  let state = openMission(openInFocused(initialPanes(), "a"));
+  assert.equal(saveLayout(state, shim), true);
+  const saved = readLayout(shim);
+  assert.deepEqual(saved.items, [{ chatId: "a" }, { mission: true }]);
+  const restored = restoreLayout(
+    [...saved.items, { mission: true }],
+    saved.focused,
+    () => false,
+  );
+  assert.equal(restored.panes.length, 1);
+  assert.equal(focusedPane(restored).mission, true);
 });

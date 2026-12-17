@@ -1,17 +1,23 @@
-// Which chats and terminals are open together. A pane's key is its identity:
+// Which chats, terminals and Mission control are open together. A pane's key is its identity:
 // replacing what a pane shows makes a new key, so the composer starts fresh.
 // One to three panes share a row. Four panes are a two-by-two grid.
 export const MAX_PANES = 4;
 export const MIN_PANE_WIDTH = 390;
 const storageKey = "harness.panes.v1";
 let created = 0;
-const pane = (chatId = null, projectId = "", terminalId = null) => ({
+const pane = (
+  chatId = null,
+  projectId = "",
+  terminalId = null,
+  mission = false,
+) => ({
   key: "pane-" + ++created,
   chatId,
   projectId,
   terminalId,
+  mission,
 });
-const occupied = (p) => !!(p.chatId || p.terminalId);
+export const occupied = (p) => !!(p.chatId || p.terminalId || p.mission);
 const unique = (ids) =>
   [...new Set(ids.filter((id) => typeof id === "string" && id))].slice(
     0,
@@ -100,6 +106,63 @@ export function openBeside(state, chatId, projectId = "", limit = MAX_PANES) {
       next,
       ...state.panes.slice(index + 1),
     ],
+    focused: next.key,
+  };
+}
+// Mission control is open at most once. It opens beside the focused pane when
+// there is room, otherwise in place of it.
+export function openMission(state, limit = MAX_PANES) {
+  const existing = state.panes.find((p) => p.mission);
+  if (existing) return focusPane(state, existing.key);
+  const current = focusedPane(state),
+    next = pane(null, current.projectId ?? "", null, true);
+  if (occupied(current) && canOpenAnother(state.panes.length, limit)) {
+    const index = state.panes.indexOf(current);
+    return {
+      panes: [
+        ...state.panes.slice(0, index + 1),
+        next,
+        ...state.panes.slice(index + 1),
+      ],
+      focused: next.key,
+    };
+  }
+  return {
+    panes: state.panes.map((p) => (p.key === current.key ? next : p)),
+    focused: next.key,
+  };
+}
+// A chat picked in Mission control opens beside it so the overview stays put.
+// Without room it takes the nearest other pane, and only replaces Mission
+// control when nothing else is open or when asked to.
+export function openFromMission(
+  state,
+  chatId,
+  projectId = "",
+  limit = MAX_PANES,
+  replaceMission = false,
+) {
+  const existing = state.panes.find((p) => p.chatId === chatId);
+  if (existing) return focusPane(state, existing.key);
+  const index = state.panes.findIndex((p) => p.mission);
+  if (index < 0) return openInFocused(state, chatId, projectId);
+  const next = pane(chatId, projectId);
+  if (!replaceMission && canOpenAnother(state.panes.length, limit))
+    return {
+      panes: [
+        ...state.panes.slice(0, index + 1),
+        next,
+        ...state.panes.slice(index + 1),
+      ],
+      focused: next.key,
+    };
+  const nearest = replaceMission || limit <= 1
+    ? index
+    : ([index + 1, index - 1, index + 2, index - 2, index + 3, index - 3].find(
+        (i) => state.panes[i] && !state.panes[i].mission,
+      ) ?? index);
+  return {
+    panes: state.panes.map((p, i) => (i === nearest ? next : p)),
     focused: next.key,
   };
 }
@@ -210,9 +273,11 @@ export function saveLayout(state, storage = window.localStorage) {
       layoutKey,
       JSON.stringify({
         items: open.map((p) =>
-          p.terminalId
-            ? { terminalId: p.terminalId, projectId: p.projectId }
-            : { chatId: p.chatId },
+          p.mission
+            ? { mission: true }
+            : p.terminalId
+              ? { terminalId: p.terminalId, projectId: p.projectId }
+              : { chatId: p.chatId },
         ),
         focused: Math.max(0, open.indexOf(focusedPane(state))),
       }),
@@ -228,7 +293,8 @@ export function readLayout(storage = window.localStorage) {
       items = (Array.isArray(saved?.items) ? saved.items : []).filter(
         (item) =>
           typeof item?.chatId === "string" ||
-          typeof item?.terminalId === "string",
+          typeof item?.terminalId === "string" ||
+          item?.mission === true,
       );
     return {
       items: items.slice(0, MAX_PANES),
@@ -239,21 +305,24 @@ export function readLayout(storage = window.localStorage) {
   }
 }
 // Rebuild panes from saved items, dropping chats and terminals that are gone.
+// Mission control always exists.
 export function restoreLayout(items, focused, exists) {
   const seen = new Set(),
     kept = [];
   items.forEach((item, index) => {
-    const id = item.chatId ?? item.terminalId;
-    if (seen.has(id) || !exists(item)) return;
+    const id = item.mission ? "mission" : (item.chatId ?? item.terminalId);
+    if (seen.has(id) || (!item.mission && !exists(item))) return;
     seen.add(id);
     kept.push({ item, focus: index === focused });
   });
   if (!kept.length) return null;
   kept.splice(MAX_PANES);
   const panes = kept.map(({ item }) =>
-    item.terminalId
-      ? pane(null, item.projectId ?? "", item.terminalId)
-      : pane(item.chatId),
+    item.mission
+      ? pane(null, "", null, true)
+      : item.terminalId
+        ? pane(null, item.projectId ?? "", item.terminalId)
+        : pane(item.chatId),
   );
   const at = kept.findIndex((k) => k.focus);
   return { panes, focused: panes[Math.max(0, at)].key };

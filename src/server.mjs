@@ -30,6 +30,7 @@ import {
   readRepositoryFile,
 } from "./core/repository.mjs";
 import { historyCall } from "./core/history.mjs";
+import { missionExtras } from "./core/mission.mjs";
 import {
   isMemoryTool,
   MemoryWeb,
@@ -521,6 +522,14 @@ export async function createHarness({
             selfRestart: selfRestart?.status() ?? null,
             selfRestartUnavailable,
           });
+        if (path === "/api/mission" && method === "GET")
+          return json(
+            res,
+            200,
+            await missionExtras(store, {
+              older: url.searchParams.get("older") === "1",
+            }),
+          );
         if (path === "/api/rules" && ["PUT", "PATCH"].includes(method)) {
           const input = await readJson(req);
           if (!input || typeof input !== "object" || Array.isArray(input))

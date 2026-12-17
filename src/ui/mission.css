@@ -1,0 +1,223 @@
+﻿.mission-pane {
+  outline: none;
+}
+.mission-scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: clamp(10px, 3cqw, 26px);
+  color: var(--text-2);
+  font-size: 12px;
+  scrollbar-gutter: stable;
+}
+.mission-badge,
+.mission-signal {
+  color: var(--signal);
+}
+.mission-badge {
+  margin-left: auto;
+  font-size: 11px;
+  background: color-mix(in srgb, var(--signal) 9%, transparent);
+  border-radius: 12px;
+  padding: 2px 7px;
+}
+.mission-counts {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  overflow: hidden;
+}
+.mission-counts button {
+  font-size: clamp(10px, 2.8cqw, 12px);
+  padding: 10px 0;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.mission-counts button + button {
+  border-left: 1px solid var(--line-strong);
+}
+.mission-counts strong {
+  display: block;
+  font-size: 20px;
+  font-weight: 550;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+.mission-counts strong:not(.mission-signal) {
+  color: var(--text);
+}
+.mission-counts button:hover,
+.mission-options button:hover,
+.mission-scroll button[aria-pressed="true"] {
+  background: var(--surface-3);
+  color: var(--text);
+}
+.mission-counts button[aria-pressed="true"] {
+  box-shadow: inset 0 -2px var(--text);
+}
+.mission-limits {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 12px 28px;
+  padding: 16px 2px;
+  border-bottom: 1px solid var(--line);
+}
+.mission-limits strong {
+  color: var(--text);
+  font-weight: 500;
+  margin-right: 10px;
+}
+.mission-limits i {
+  margin-right: 7px;
+}
+.mission-meter {
+  display: grid;
+  grid-template-columns: minmax(44px, auto) minmax(24px, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  margin-top: 7px;
+  font-variant-numeric: tabular-nums;
+}
+.mission-meter progress {
+  width: 100%;
+  height: 6px;
+  accent-color: var(--agent);
+}
+.mission-meter span:last-child,
+.mission-title time {
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.mission-options,
+.mission-options label,
+.mission-meta,
+.mission-chips,
+.mission-title,
+.mission-scroll h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.mission-options,
+.mission-meta,
+.mission-chips {
+  flex-wrap: wrap;
+}
+.mission-options {
+  margin: 14px 0;
+}
+.mission-options button,
+.mission-meta span,
+.mission-chips span {
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  padding: 4px 9px;
+  overflow-wrap: anywhere;
+}
+.mission-options label {
+  margin-left: auto;
+  cursor: pointer;
+}
+.mission-scroll h3 {
+  font-weight: 550;
+  color: var(--text);
+  font-size: 14px;
+  margin: 22px 0 10px;
+  overflow-wrap: anywhere;
+}
+.mission-scroll h3 span {
+  color: var(--text-3);
+  font-size: 12px;
+}
+.mission-scroll h3 small {
+  margin-left: auto;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.mission-scroll section > ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 9px;
+  grid-template-columns: minmax(0, 1fr);
+}
+@container pane (min-width:900px) {
+  .mission-scroll section > ul {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.mission-card {
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  position: relative;
+}
+.mission-card:hover,
+.mission-card:focus-within {
+  border-color: var(--line-stronger);
+  background: var(--surface-3);
+}
+.mission-card.needs-you {
+  border-color: color-mix(in srgb, var(--signal) 45%, var(--line));
+}
+.mission-jump {
+  padding: 13px 14px;
+  display: grid;
+  gap: 7px;
+  width: 100%;
+  text-align: left;
+  font-size: 12px;
+  color: var(--text-2);
+  border-radius: inherit;
+  grid-template-columns: minmax(0, 1fr);
+}
+.mission-title strong {
+  font-size: 14px;
+  color: var(--text);
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mission-title time {
+  margin-left: auto;
+  font-size: 11px;
+}
+.mission-meta b {
+  font-weight: 500;
+}
+.mission-card.needs-you b {
+  color: var(--signal);
+}
+.mission-card.running b {
+  color: var(--agent-ink);
+}
+.mission-card.failed b {
+  color: var(--danger-ink);
+}
+.mission-line {
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.mission-meta span,
+.mission-chips span {
+  font-size: 11px;
+  border-radius: 5px;
+  padding: 2px 6px;
+  background: var(--surface);
+}
+.mission-card .goal-progress {
+  margin: 0 14px 12px;
+}
+.mission-card .goal-progress-body {
+  position: static;
+  width: 100%;
+  margin-top: 8px;
+}

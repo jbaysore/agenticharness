@@ -26,6 +26,7 @@ const paths = {
   folder: "M3 6h7l2 3h9v11H3V6Z",
   chevron: "M9 6l6 6-6 6",
   search: "m16 16 5 5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z",
+  radar: "M12 3a9 9 0 1 0 9 9M12 7a5 5 0 1 0 5 5m-5 0 8-8",
   terminal: "m5 7 5 5-5 5m8 0h6",
   review: "M8 4H4v16h4M16 4h4v16h-4M9 8h6M9 12h6M9 16h6",
   file: "M6 3h8l4 4v14H6V3Zm8 0v5h5",

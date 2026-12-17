@@ -119,6 +119,31 @@ endpoint and physical laptop/iPhone validation are pending. See [daily-use instr
 [acceptance evidence](docs/ACCEPTANCE.md), [the delivery plan](docs/PLAN.md), and
 [integration evidence](docs/INTEGRATIONS.md).
 
+## Mission control
+
+Open **Mission control** in the sidebar or press **Alt+M**. It opens in the
+main workspace beside the current chat or terminal when space allows. Press
+the shortcut again to focus the same pane. Drag its header to reorder panes.
+Harness restores the layout and filters on reload.
+
+The overview groups unarchived chats by project, with questions, approvals,
+owner pauses and usage stops first. The badge counts those chats across all
+projects. The default view includes activity from the last 24 hours, plus
+ongoing work, pending requests, active watches and unlanded commits.
+**Show older** includes the rest. Pick a project to narrow the counts.
+Select one or more counts to show chats matching any selected status. A
+working chat with a CI watch counts under both **Working** and **Watching**.
+
+Cards show the current step or last request, Goal phases, watch results and
+branch status when available. Unlanded counts measure commits ahead of the
+base branch and exclude uncommitted edits. Codex and Claude meters show
+the percentage used and time to reset for each reported limit.
+
+Click a card or press Enter to focus its chat. A new pane opens beside the
+overview when possible. At capacity the nearest other pane is replaced.
+On a single-column screen, or with Ctrl-click or middle-click, a new chat
+view replaces the overview. Answer questions and take actions in the chat.
+
 ## Subscription controls
 
 OpenRouter is a separate, opt-in API route. In **Connections & usage**, add a

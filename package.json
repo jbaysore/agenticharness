@@ -18,6 +18,7 @@
     "perf:workspace": "node scripts/performance-workspace.mjs",
     "test:directoryless": "npm run build && node scripts/directoryless-acceptance.mjs",
     "test:codex-commands": "node scripts/codex-command-acceptance.mjs",
+    "test:mission": "npm run build && node scripts/mission-acceptance.mjs",
     "test:layout": "npm run build && node scripts/layout-acceptance.mjs",
     "test:list-copy": "npm run build && node scripts/list-copy-acceptance.mjs",
     "test:mobile": "npm run build && node scripts/mobile-acceptance.mjs",
