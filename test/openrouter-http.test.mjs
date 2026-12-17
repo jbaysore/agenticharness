@@ -35,6 +35,17 @@ test("OpenRouter setup uses authenticated routes, requires consent, and keeps ke
     },
     fetch: async (url) => {
       if (url.endsWith("/models")) return Response.json({ data: models });
+      if (url.endsWith("/endpoints"))
+        return Response.json({
+          data: {
+            endpoints: [
+              {
+                pricing: { prompt: "0", completion: "0" },
+                supported_parameters: ["tools"],
+              },
+            ],
+          },
+        });
       if (url.endsWith("/key"))
         return Response.json({
           data: { free_model_daily_requests: { remaining: 48, limit: 50 } },
@@ -90,12 +101,10 @@ test("OpenRouter setup uses authenticated routes, requires consent, and keeps ke
       ).status,
       403,
     );
-    await call("/api/providers/openrouter/catalog", {});
     const config = {
       revision: 0,
       enabled: true,
       dataConsent: false,
-      allowedModels: [id],
       apiKey: key,
     };
     assert.equal(
@@ -110,6 +119,11 @@ test("OpenRouter setup uses authenticated routes, requires consent, and keeps ke
     );
     assert.equal(approved.status, 200);
     assert.equal(approved.body.keyConfigured, true);
+    // Enabling lists the current free models with no approval step.
+    assert.deepEqual(
+      approved.body.models.map((m) => m.id),
+      [id],
+    );
     assert.equal(inference, 0);
     const project = app.store.addProject("Fixture", directory);
     const chat = (
@@ -122,7 +136,7 @@ test("OpenRouter setup uses authenticated routes, requires consent, and keeps ke
     const send = {
       actionId: "openrouter-http-test-message",
       provider: "openrouter",
-      model: "fixture/not-approved:free",
+      model: "fixture/not-offered:free",
       text: "Fixture task",
       permissions: "override",
     };
@@ -167,7 +181,6 @@ test("OpenRouter setup uses authenticated routes, requires consent, and keeps ke
     const restored = (await call("/api/providers/openrouter")).body;
     assert.equal(restored.enabled, true);
     assert.equal(restored.dataConsent, true);
-    assert.equal(restored.allowedModels[0].id, id);
     await app.controller.openrouter.catalogRefresh();
     await app.controller.refreshOpenRouter();
     const removed = await call(
@@ -176,7 +189,6 @@ test("OpenRouter setup uses authenticated routes, requires consent, and keeps ke
         revision: restored.revision,
         enabled: false,
         dataConsent: false,
-        allowedModels: [],
         removeKey: true,
       },
       "PUT",

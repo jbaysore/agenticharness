@@ -1,20 +1,21 @@
 import { EventEmitter } from "node:events";
 import {
   OpenRouterCredentials,
-  explicitOpenRouterModel,
+  openRouterEndpointUsable,
   openRouterModelProblem,
 } from "../security/openrouter.mjs";
 
 const API = "https://openrouter.ai/api/v1/";
 const CATALOG_TTL = 5 * 60 * 1000;
-// Refresh inside the TTL so approved models never go stale between turns.
+// Refresh inside the TTL so the offered models never go stale between turns.
 const AUTO_REFRESH = 4 * 60 * 1000;
+// Each eligible model's hosts are read separately; this bounds that fan-out.
+const MAX_CANDIDATES = 60;
 const POLICY_KEY = "openrouter-policy";
 const defaultPolicy = () => ({
   revision: 0,
   enabled: false,
   dataConsent: false,
-  allowedModels: [],
 });
 
 // The only OpenRouter HTTP boundary. Callers supply messages/tools, never a
@@ -42,7 +43,21 @@ export class OpenRouter extends EventEmitter {
     this.closed = false;
   }
   policy() {
-    return this.store.setting(POLICY_KEY) ?? defaultPolicy();
+    // Older versions stored a manual allowlist; the offered models are now
+    // every free tool-calling model with a working host.
+    const { allowedModels, ...policy } =
+      this.store.setting(POLICY_KEY) ?? defaultPolicy();
+    return policy;
+  }
+  fresh() {
+    return this.catalogAt != null && this.now() - this.catalogAt <= CATALOG_TTL;
+  }
+  // Free tool-calling models with a working host, by display name.
+  available() {
+    if (!this.fresh()) return [];
+    return [...this.catalog.values()]
+      .filter((m) => !openRouterModelProblem(m))
+      .sort((a, b) => modelName(a).localeCompare(modelName(b)));
   }
   async settings() {
     return {
@@ -51,16 +66,11 @@ export class OpenRouter extends EventEmitter {
       keyConfigured: await this.credentials.has(),
       catalogAt:
         this.catalogAt == null ? null : new Date(this.catalogAt).toISOString(),
-      catalog: [...this.catalog.values()]
-        .filter((m) => explicitOpenRouterModel(m.id))
-        .map((m) => ({
-          id: m.id,
-          name: typeof m.name === "string" ? m.name : m.id,
-          canonicalSlug:
-            typeof m.canonical_slug === "string" ? m.canonical_slug : m.id,
-          problem: openRouterModelProblem(m),
-          contextLength: m.context_length,
-        })),
+      models: this.available().map((m) => ({
+        id: m.id,
+        name: modelName(m),
+        contextLength: m.context_length,
+      })),
     };
   }
   configure(input) {
@@ -79,7 +89,6 @@ export class OpenRouter extends EventEmitter {
             "revision",
             "enabled",
             "dataConsent",
-            "allowedModels",
             "apiKey",
             "removeKey",
           ].includes(key),
@@ -98,46 +107,19 @@ export class OpenRouter extends EventEmitter {
       throw new Error(
         "Before enabling OpenRouter, consent to sending chat prompts, permitted project files and attachments to OpenRouter and the selected model's hosting providers.",
       );
-    if (
-      typeof input.enabled !== "boolean" ||
-      !Array.isArray(input.allowedModels) ||
-      input.allowedModels.length > 100 ||
-      new Set(input.allowedModels).size !== input.allowedModels.length ||
-      input.allowedModels.some((id) => !explicitOpenRouterModel(id))
-    )
-      throw new Error(
-        "Approve exact model IDs; wildcards, aliases and routers are unavailable.",
-      );
+    if (typeof input.enabled !== "boolean")
+      throw new Error("Invalid OpenRouter settings.");
     if (
       (input.removeKey !== undefined && typeof input.removeKey !== "boolean") ||
       (input.removeKey && input.apiKey)
     )
       throw new Error("Choose either replacing or removing the key.");
-    const allowedModels = input.allowedModels.map((id) => {
-      const model = this.catalog.get(id),
-        old = previous.allowedModels.find((m) => m.id === id);
-      // Removing unavailable approvals must work even if the catalog is down.
-      if (!model && old) return old;
-      const problem = openRouterModelProblem(model);
-      if (
-        old &&
-        (problem ||
-          this.catalogAt == null ||
-          this.now() - this.catalogAt > CATALOG_TTL)
-      )
-        return old;
-      if (problem) throw new Error(`${id}: ${problem}`);
-      if (this.catalogAt == null || this.now() - this.catalogAt > CATALOG_TTL)
-        throw new Error("Refresh the model catalog before approving models.");
-      return { id, canonicalSlug: model.canonical_slug ?? id };
-    });
     if (input.apiKey !== undefined) await this.credentials.write(input.apiKey);
     if (input.removeKey) await this.credentials.remove();
     this.store.setting(POLICY_KEY, {
       revision: previous.revision + 1,
       enabled: input.enabled,
       dataConsent: input.dataConsent,
-      allowedModels,
     });
     // Abort even an already streaming request on a policy or credential edit.
     for (const abort of this.requests)
@@ -145,6 +127,8 @@ export class OpenRouter extends EventEmitter {
         new Error("OpenRouter settings changed. Send your message again."),
       );
     this.emit("change");
+    // Enabling shows the current free models without waiting for the timer.
+    if (input.enabled && !this.fresh()) await this.backgroundRefresh();
     return this.settings();
   }
   async catalogRefresh() {
@@ -159,10 +143,17 @@ export class OpenRouter extends EventEmitter {
         const body = await response.json();
         if (!Array.isArray(body.data) || body.data.length > 20000)
           throw new Error();
+        const candidates = body.data
+          .filter((m) => m && typeof m.id === "string")
+          .filter((m) => !openRouterModelProblem(m))
+          .slice(0, MAX_CANDIDATES);
+        // A listed free model can have no host currently serving it with tool
+        // calls; offering it would only fail the turn.
+        const served = await Promise.all(
+          candidates.map((m) => this.hostsServe(m.id)),
+        );
         this.catalog = new Map(
-          body.data
-            .filter((m) => m && typeof m.id === "string")
-            .map((m) => [m.id, m]),
+          candidates.filter((_, i) => served[i]).map((m) => [m.id, m]),
         );
         this.catalogAt = this.now();
       } catch {
@@ -177,8 +168,24 @@ export class OpenRouter extends EventEmitter {
     });
     return this.refreshing;
   }
+  // The ID already passed openRouterModelProblem, so it is a plain path.
+  async hostsServe(id) {
+    try {
+      const response = await this.fetch(API + "models/" + id + "/endpoints", {
+        redirect: "error",
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!response.ok) return false;
+      const endpoints = (await response.json())?.data?.endpoints;
+      return (
+        Array.isArray(endpoints) && endpoints.some(openRouterEndpointUsable)
+      );
+    } catch {
+      return false;
+    }
+  }
   // Background catalog reads are public metadata (no key, no inference).
-  // They run only while OpenRouter is enabled; approvals stay manual.
+  // They run only while OpenRouter is enabled.
   startAutoRefresh(interval = AUTO_REFRESH) {
     clearInterval(this.autoRefresh);
     this.autoRefresh = setInterval(() => this.backgroundRefresh(), interval);
@@ -202,22 +209,17 @@ export class OpenRouter extends EventEmitter {
       throw new Error(
         "OpenRouter data sharing has not been authorized in Connections & usage.",
       );
-    const approved = policy.allowedModels.find((m) => m.id === modelId);
-    if (!approved)
-      throw new Error(
-        "This OpenRouter model is not approved. Update the allowlist in Connections & usage.",
-      );
-    if (this.catalogAt == null || this.now() - this.catalogAt > CATALOG_TTL)
+    if (!this.fresh())
       throw new Error(
         "OpenRouter model pricing and availability need a fresh catalog check.",
       );
-    const model = this.catalog.get(modelId),
-      problem = openRouterModelProblem(model);
-    if (problem) throw new Error(problem);
-    if ((model.canonical_slug ?? model.id) !== approved.canonicalSlug)
+    const model = this.catalog.get(modelId);
+    if (!model)
       throw new Error(
-        "This model's catalog identity changed. Review and approve it again.",
+        "This OpenRouter model is no longer offered free with tool calling. Choose another model.",
       );
+    const problem = openRouterModelProblem(model);
+    if (problem) throw new Error(problem);
     return model;
   }
   async refreshUsage() {
@@ -250,14 +252,12 @@ export class OpenRouter extends EventEmitter {
     let blockReason =
       policy.stoppedReason ??
       (!policy.enabled
-        ? "Enable OpenRouter and approve models in Connections & usage."
+        ? "Enable OpenRouter in Connections & usage."
         : !policy.dataConsent
           ? "Authorize OpenRouter data sharing in Connections & usage."
           : !connected
             ? "Add an OpenRouter API key in Connections & usage."
-            : !policy.allowedModels.length
-              ? "Approve at least one exact model ID in Connections & usage."
-              : null);
+            : null);
     if (!blockReason && refresh) {
       try {
         await this.catalogRefresh();
@@ -266,31 +266,25 @@ export class OpenRouter extends EventEmitter {
       }
       await this.refreshUsage();
     }
-    const models = policy.allowedModels.map(({ id }) => {
-      const model = this.catalog.get(id);
-      let reason;
-      try {
-        this.check(id);
-      } catch (error) {
-        reason = error.message;
-      }
-      return {
-        id,
-        name: typeof model?.name === "string" ? model.name : id,
-        description: reason ?? "Approved free model",
-        efforts: [],
-        disabled: !!reason,
-        billing: "Free only",
-        contextLength: model?.context_length,
-      };
-    });
-    if (!blockReason && !models.some((m) => !m.disabled))
-      blockReason = models[0]?.description ?? "No approved model is available.";
+    const models = this.available().map((model, index) => ({
+      id: model.id,
+      name: modelName(model),
+      description: "Free model with tool calling",
+      efforts: [],
+      disabled: false,
+      isDefault: index === 0,
+      billing: "Free only",
+      contextLength: model.context_length,
+    }));
+    if (!blockReason && !models.length)
+      blockReason = this.fresh()
+        ? "OpenRouter currently has no free model with a working tool-calling host."
+        : "Checking OpenRouter's current free models.";
     return {
       id: "openrouter",
       name: "OpenRouter",
       route: "OpenRouter API · free models only",
-      plan: "Exact model allowlist",
+      plan: "Current free models",
       connected,
       blockReason,
       models,
@@ -320,8 +314,7 @@ export class OpenRouter extends EventEmitter {
   }
   async completion({ model, messages, tools, maxTokens, signal, onDelta }) {
     // Refresh before expiry, then check again after asynchronous key access.
-    if (this.catalogAt == null || this.now() - this.catalogAt > CATALOG_TTL)
-      await this.catalogRefresh();
+    if (!this.fresh()) await this.catalogRefresh();
     this.check(model);
     const revision = this.policy().revision,
       key = await this.credentials.read();
@@ -367,7 +360,7 @@ export class OpenRouter extends EventEmitter {
           401: "OpenRouter rejected the API key. Replace it in Connections & usage.",
           402: "OpenRouter rejected this request at its credit boundary. Paid usage remains disabled.",
           429: "OpenRouter's free-model usage limit has been reached. Wait before retrying.",
-          404: "No free OpenRouter host is currently serving this model with tool calling. Try another approved model.",
+          404: "No free OpenRouter host is currently serving this model with tool calling. Try another model.",
         };
         throw new Error(
           errors[response.status] ??
@@ -555,4 +548,8 @@ export class OpenRouter extends EventEmitter {
     clearInterval(this.autoRefresh);
     for (const abort of this.requests) abort.abort();
   }
+}
+
+function modelName(model) {
+  return typeof model.name === "string" ? model.name : model.id;
 }

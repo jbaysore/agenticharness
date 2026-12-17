@@ -2,54 +2,41 @@ import React, { useEffect, useState } from "react";
 import { api } from "./api.mjs";
 
 // Matches the host's background refresh, inside its 5-minute catalog TTL.
-const CATALOG_REFRESH = 4 * 60 * 1000;
+const MODELS_REFRESH = 4 * 60 * 1000;
 
 export function OpenRouterSettings({ onChanged }) {
   const [settings, setSettings] = useState(null),
-    [allowed, setAllowed] = useState([]),
     [enabled, setEnabled] = useState(false),
     [consent, setConsent] = useState(false),
     [key, setKey] = useState(""),
     [removeKey, setRemoveKey] = useState(false),
-    [filter, setFilter] = useState(""),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [saved, setSaved] = useState(false);
   const load = (value) => {
     setSettings(value);
-    setAllowed(value.allowedModels.map((m) => m.id));
     setEnabled(value.enabled);
     setConsent(value.dataConsent === true);
   };
   useEffect(() => {
     let alive = true;
-    // Catalog refresh does not discard an unsaved selection or key.
-    const refreshCatalog = () =>
-      api("/api/providers/openrouter/catalog", {}).then(
-        async (value) => {
-          if (!alive) return;
-          setSettings(value);
-          await onChanged?.();
+    // Re-reading the model list does not discard an unsaved key or checkbox.
+    const refreshModels = () =>
+      api("/api/providers/openrouter").then(
+        (value) => {
+          if (alive) setSettings(value);
         },
-        (e) => {
-          if (alive) setError(e.message);
-        },
+        () => {},
       );
     api("/api/providers/openrouter").then(
       (value) => {
-        if (!alive) return;
-        load(value);
-        if (
-          !value.catalogAt ||
-          Date.now() - Date.parse(value.catalogAt) > CATALOG_REFRESH
-        )
-          refreshCatalog();
+        if (alive) load(value);
       },
       (e) => {
         if (alive) setError(e.message);
       },
     );
-    const timer = setInterval(refreshCatalog, CATALOG_REFRESH);
+    const timer = setInterval(refreshModels, MODELS_REFRESH);
     return () => {
       alive = false;
       clearInterval(timer);
@@ -73,26 +60,13 @@ export function OpenRouterSettings({ onChanged }) {
         <p role="status">{error || "Loading OpenRouter settings…"}</p>
       </section>
     );
-  const catalog = settings.catalog.filter(
-    (m) => !m.problem || allowed.includes(m.id),
-  );
-  for (const id of allowed)
-    if (!catalog.some((m) => m.id === id))
-      catalog.push({
-        id,
-        name: id,
-        problem:
-          "Unavailable in the current catalog. Remove this approval or refresh models.",
-      });
-  const visible = catalog.filter((m) =>
-    (m.id + " " + m.name).toLowerCase().includes(filter.toLowerCase()),
-  );
   return (
     <section className="openrouter-setup" aria-label="OpenRouter setup">
-      <h3>OpenRouter connection & model approvals</h3>
+      <h3>OpenRouter connection</h3>
       <p>
-        Only explicitly approved free models can run. Paid models, paid extras
-        and automatic model fallbacks are disabled.
+        Chats offer every model OpenRouter currently serves free with tool
+        calling. The list updates on its own. Paid models, paid extras and
+        automatic model fallbacks are disabled.
       </p>
       <form
         onSubmit={(event) => {
@@ -104,7 +78,6 @@ export function OpenRouterSettings({ onChanged }) {
                 revision: settings.revision,
                 enabled,
                 dataConsent: consent,
-                allowedModels: allowed,
                 ...(key ? { apiKey: key } : {}),
                 ...(removeKey ? { removeKey: true } : {}),
               },
@@ -178,77 +151,11 @@ export function OpenRouterSettings({ onChanged }) {
             />
             Enable OpenRouter
           </label>
-          <div className="openrouter-catalog-heading">
-            <strong>Approved models ({allowed.length})</strong>
-            <button
-              type="button"
-              className="secondary"
-              onClick={() =>
-                run(async () => {
-                  const value = await api(
-                    "/api/providers/openrouter/catalog",
-                    {},
-                  );
-                  // Catalog refresh does not discard an unsaved selection or key.
-                  setSettings(value);
-                  await onChanged?.();
-                })
-              }
-            >
-              Refresh model catalog
-            </button>
-          </div>
-          <label>
-            Find a free model
-            <input
-              type="search"
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-              placeholder="Search model name or exact ID"
-            />
-          </label>
-          <div className="openrouter-model-list">
-            {visible.map((model) => (
-              <label className="openrouter-model" key={model.id}>
-                <input
-                  type="checkbox"
-                  checked={allowed.includes(model.id)}
-                  disabled={!!model.problem && !allowed.includes(model.id)}
-                  onChange={(e) =>
-                    setAllowed((prior) =>
-                      e.target.checked
-                        ? [...prior, model.id]
-                        : prior.filter((id) => id !== model.id),
-                    )
-                  }
-                />
-                <span>
-                  <strong>{model.name}</strong>
-                  <code>{model.id}</code>
-                  {model.canonicalSlug && (
-                    <small>Catalog identity: {model.canonicalSlug}</small>
-                  )}
-                  {model.problem && (
-                    <small className="error-text">{model.problem}</small>
-                  )}
-                </span>
-              </label>
-            ))}
-            {!visible.length && (
-              <p className="muted">
-                {settings.catalogAt
-                  ? "No matching free models with tool support."
-                  : "Loading the free model catalog… Approve exact models once it appears. Nothing is approved automatically."}
-              </p>
-            )}
-          </div>
           <p className="muted small">
-            Saving reviews the selected catalog identities. Changing approvals,
-            consent or credentials stops active OpenRouter turns. An empty
-            allowlist blocks all inference.
+            Changing consent or credentials stops active OpenRouter turns.
           </p>
           <button className="primary" type="submit">
-            {busy ? "Working…" : "Save approvals & connection"}
+            {busy ? "Working…" : "Save connection"}
           </button>
         </fieldset>
       </form>
@@ -258,6 +165,26 @@ export function OpenRouterSettings({ onChanged }) {
         </p>
       )}
       {saved && <p role="status">OpenRouter settings saved.</p>}
+      {settings.enabled && (
+        <div className="openrouter-available">
+          <strong>Free models available now ({settings.models.length})</strong>
+          {settings.models.length ? (
+            <ul className="openrouter-model-list">
+              {settings.models.map((model) => (
+                <li key={model.id}>
+                  {model.name} <code>{model.id}</code>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="muted">
+              {settings.catalogAt
+                ? "OpenRouter has no free model with a working tool-calling host right now."
+                : "Checking OpenRouter's current free models…"}
+            </p>
+          )}
+        </div>
+      )}
     </section>
   );
 }

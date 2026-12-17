@@ -2,7 +2,7 @@
 
 A personal Windows coding workspace for Codex and Claude Code, using their
 native subscription sign-ins. Cursor is supported but off by default. An
-optional OpenRouter connection runs only explicitly approved free models. Chats and project history live on this PC.
+optional OpenRouter connection offers OpenRouter's current free models. Chats and project history live on this PC.
 
 ## Open the app
 
@@ -124,11 +124,12 @@ endpoint and physical laptop/iPhone validation are pending. See [daily-use instr
 
 ## Subscription controls
 
-OpenRouter is a separate, opt-in API route. In **Connections & usage**, refresh
-its model catalog, approve exact free model IDs, add a key and authorize external
-data sharing before enabling it. The default allowlist is empty. The server
-checks approval, model identity and zero pricing before every request; paid
-models, router aliases, cross-model fallback and paid plugins are disabled.
+OpenRouter is a separate, opt-in API route. In **Connections & usage**, add a
+key and authorize external data sharing before enabling it. Chats then offer
+every model OpenRouter currently serves free with tool calling; the list keeps
+itself current. The server checks zero pricing, tool support and a working host
+before every request; paid models, router aliases, cross-model fallback and
+paid plugins are disabled.
 The API key is encrypted with Windows DPAPI outside the history database.
 OpenRouter supports Default, Ask and Plan with Harness-owned transcripts and
 permission-controlled tools. Goal, automatic worker delegation and use as an
@@ -178,7 +179,7 @@ double-click **Launch Harness.vbs**. `npm run package` creates the Windows zip.
 included usage and edits an ignored fixture. Ordinary tests use no inference.
 `npm run test:attachments` checks paste, upload, drop, draft recovery and send
 retries in a headless browser with a simulated agent and no inference.
-`npm run test:openrouter` checks OpenRouter consent, model approvals, tool use,
+`npm run test:openrouter` checks OpenRouter consent, the automatic model list, tool use,
 revocation and mobile setup in headless Edge, using simulated API responses.
 
 All repository changes go directly to `main`, following [AGENTS.md](AGENTS.md).

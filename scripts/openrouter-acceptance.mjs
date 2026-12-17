@@ -41,6 +41,17 @@ const app = await createHarness({
     },
     fetch: async (url, options) => {
       if (url.endsWith("/models")) return Response.json({ data: models });
+      if (url.endsWith("/endpoints"))
+        return Response.json({
+          data: {
+            endpoints: [
+              {
+                pricing: { prompt: "0", completion: "0" },
+                supported_parameters: ["tools"],
+              },
+            ],
+          },
+        });
       if (url.endsWith("/key"))
         return Response.json({
           data: { free_model_daily_requests: { remaining: 48, limit: 50 } },
@@ -113,26 +124,18 @@ try {
   await expect(
     setup.getByLabel("Enable OpenRouter", { exact: true }),
   ).toBeDisabled();
-  await setup.getByRole("button", { name: "Refresh model catalog" }).click();
-  await expect(
-    setup.getByRole("checkbox", { name: /Fixture Coder/ }),
-  ).toBeVisible();
-  await expect(
-    setup.getByRole("checkbox", { name: /Fixture Coder/ }),
-  ).not.toBeChecked();
   expect(inference).toBe(0);
   await setup
     .getByLabel("OpenRouter API key", { exact: true })
     .fill("sk-or-v1-this-is-a-simulated-ui-key");
   await setup.getByRole("checkbox", { name: /I authorize sending/ }).check();
   await setup.getByLabel("Enable OpenRouter", { exact: true }).check();
-  await setup.getByRole("checkbox", { name: /Fixture Coder/ }).check();
-  await setup
-    .getByRole("button", { name: "Save approvals & connection" })
-    .click();
+  await setup.getByRole("button", { name: "Save connection" }).click();
   await expect(setup.getByRole("status")).toHaveText(
     "OpenRouter settings saved.",
   );
+  // The current free models appear with no approval step.
+  await expect(setup.getByText(ids[0], { exact: true })).toBeVisible();
   await expect(
     setup.getByLabel("OpenRouter API key", { exact: true }),
   ).toHaveValue("");
@@ -164,10 +167,8 @@ try {
     .getByRole("button", { name: /Connections & usage/ })
     .first()
     .click();
-  await setup.getByRole("checkbox", { name: /Fixture Coder/ }).uncheck();
-  await setup
-    .getByRole("button", { name: "Save approvals & connection" })
-    .click();
+  await setup.getByLabel("Enable OpenRouter", { exact: true }).uncheck();
+  await setup.getByRole("button", { name: "Save connection" }).click();
   await expect(setup.getByRole("status")).toHaveText(
     "OpenRouter settings saved.",
   );
@@ -190,10 +191,10 @@ try {
     .click();
   const mobileSetup = mobile.getByRole("region", { name: "OpenRouter setup" });
   await mobileSetup
-    .getByRole("button", { name: "Save approvals & connection" })
+    .getByRole("button", { name: "Save connection" })
     .scrollIntoViewIfNeeded();
   await expect(
-    mobileSetup.getByRole("button", { name: "Save approvals & connection" }),
+    mobileSetup.getByRole("button", { name: "Save connection" }),
   ).toBeInViewport();
   expect(
     await mobile.evaluate(
@@ -206,7 +207,7 @@ try {
   await context.close();
   expect(errors).toEqual([]);
   console.log(
-    "PASS OpenRouter setup, data consent, allowlist, real tool loop, revocation and mobile layout; all model responses simulated.",
+    "PASS OpenRouter setup, data consent, automatic free-model list, real tool loop, revocation and mobile layout; all model responses simulated.",
   );
 } finally {
   await browser?.close();

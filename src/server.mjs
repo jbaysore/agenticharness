@@ -618,11 +618,6 @@ export async function createHarness({
             return json(res, 200, settings);
           }
         }
-        if (path === "/api/providers/openrouter/catalog" && method === "POST") {
-          await openrouter.catalogRefresh();
-          await controller.refreshOpenRouter();
-          return json(res, 200, await openrouter.settings());
-        }
         if (path === "/api/providers/cursor/enabled" && method === "POST") {
           const body = await readJson(req);
           return json(res, 200, {

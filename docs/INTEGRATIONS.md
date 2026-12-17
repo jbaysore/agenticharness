@@ -11,15 +11,17 @@ provider upgrades and account/plan changes. These are local personal integration
 
 ## Sources
 
-OpenRouter was added 2026-10-26 as a separate free-only API route. Exact model
-approvals, external-data consent, fresh pricing and catalog identity are checked
-at the server boundary. Credentials use Windows DPAPI and are excluded from
+OpenRouter was added 2026-10-26 as a separate free-only API route. Since
+2026-12-16 it offers every current free tool-calling model with a working host
+instead of a manual allowlist. External-data consent, fresh zero pricing, tool
+support and host availability are checked at the server boundary. Credentials use Windows DPAPI and are excluded from
 database backups and exports. Protocol, HTTP, permission and boundary tests use
 simulated responses; headless Edge covers setup, the model picker, a real host
 file-tool exchange, revocation and mobile layout. Windows DPAPI round-trip tests
 use a fixture key. No live inference or real account connection has been tested.
 
 - [OpenRouter model catalog](https://openrouter.ai/docs/api/api-reference/models/list-all-models-and-their-properties)
+- [OpenRouter model endpoints](https://openrouter.ai/docs/api/api-reference/endpoints/list-all-endpoints-for-a-model)
 - [OpenRouter model fallbacks](https://openrouter.ai/docs/guides/routing/model-fallbacks)
 - [OpenRouter provider price ceilings](https://openrouter.ai/docs/guides/routing/provider-selection#max-price)
 - [OpenRouter client tools](https://openrouter.ai/docs/guides/features/tool-calling)

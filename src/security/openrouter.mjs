@@ -110,32 +110,8 @@ export function openRouterModelProblem(model) {
   )
     return "The model's catalog identity is unavailable or is a routing alias.";
   if (!model.id.endsWith(":free"))
-    return "Paid models are disabled. Approve a free variant.";
-  const prices = model.pricing;
-  const fields = [
-    "prompt",
-    "completion",
-    "request",
-    "image",
-    "input_cache_read",
-    "input_cache_write",
-    "internal_reasoning",
-    "audio",
-    "input_audio",
-    "output_audio",
-  ];
-  if (
-    !prices ||
-    !["prompt", "completion"].every((key) => prices[key] !== undefined) ||
-    fields.some(
-      (key) =>
-        prices[key] !== undefined &&
-        ((typeof prices[key] !== "string" && typeof prices[key] !== "number") ||
-          String(prices[key]).trim() === "" ||
-          !Number.isFinite(Number(prices[key])) ||
-          Number(prices[key]) !== 0),
-    )
-  )
+    return "Paid models are disabled. Choose a free variant.";
+  if (!zeroPricing(model.pricing))
     return "Zero pricing could not be verified. Paid usage is disabled.";
   if (
     !Array.isArray(model.supported_parameters) ||
@@ -152,4 +128,46 @@ export function openRouterModelProblem(model) {
   if (!Number.isFinite(model.context_length) || model.context_length < 1024)
     return "The model's context limit is unavailable.";
   return null;
+}
+
+// One host of a free model, from OpenRouter's per-model endpoints listing.
+// It counts only if it is free, takes tool calls and has recently served.
+export function openRouterEndpointUsable(endpoint) {
+  return (
+    !!endpoint &&
+    zeroPricing(endpoint.pricing) &&
+    Array.isArray(endpoint.supported_parameters) &&
+    endpoint.supported_parameters.includes("tools") &&
+    !(
+      typeof endpoint.uptime_last_30m === "number" &&
+      endpoint.uptime_last_30m < 10
+    )
+  );
+}
+
+function zeroPricing(prices) {
+  const fields = [
+    "prompt",
+    "completion",
+    "request",
+    "image",
+    "input_cache_read",
+    "input_cache_write",
+    "internal_reasoning",
+    "audio",
+    "input_audio",
+    "output_audio",
+  ];
+  return (
+    !!prices &&
+    ["prompt", "completion"].every((key) => prices[key] !== undefined) &&
+    !fields.some(
+      (key) =>
+        prices[key] !== undefined &&
+        ((typeof prices[key] !== "string" && typeof prices[key] !== "number") ||
+          String(prices[key]).trim() === "" ||
+          !Number.isFinite(Number(prices[key])) ||
+          Number(prices[key]) !== 0),
+    )
+  );
 }

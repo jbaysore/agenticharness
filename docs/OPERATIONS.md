@@ -183,26 +183,30 @@ so its settings remain reachable.
 
 ## OpenRouter
 
-Open **Connections & usage → OpenRouter connection & model approvals**. This
-connection starts disabled, with no models approved and no stored API key.
+Open **Connections & usage → OpenRouter connection**. This connection starts
+disabled, with no stored API key. There is no model list to manage: chats offer
+every model OpenRouter currently serves free with tool calling.
 
-1. The model catalog loads when this panel opens and refreshes every four
-   minutes while it is open, and in the background while OpenRouter is
-   enabled. **Refresh model catalog** re-reads it on demand. This reads public
-   model metadata without calling a model. Only free text models advertising
-   tool calling are eligible.
-2. Select each exact model ID you accept. Review its catalog identity as well as
-   its display name. New catalog entries are never approved automatically.
-3. Enter an OpenRouter API key. It is protected with Windows DPAPI for your
+1. Enter an OpenRouter API key. It is protected with Windows DPAPI for your
    Windows account, in `secrets/openrouter.dpapi` under Harness's data directory.
    JSON exports and SQLite backups exclude the key; reconnect after restoring
    data on another Windows account. Harness does not use environment API keys.
-4. Read and select the data-sharing consent, then **Enable OpenRouter** and
-   **Save approvals & connection**. Prompts, permitted project-file content and
-   supported attachments may be sent to OpenRouter and its hosting providers.
-5. Choose OpenRouter and an approved model in the chat composer.
+2. Read and select the data-sharing consent, then **Enable OpenRouter** and
+   **Save connection**. Prompts, permitted project-file content and supported
+   attachments may be sent to OpenRouter and its hosting providers.
+3. Choose OpenRouter and one of its models in the chat composer. The panel
+   lists the same models under **Free models available now**.
 
-The model allowlist is independent of tool permissions and applies even in
+While OpenRouter is enabled, Harness re-reads OpenRouter's public model
+metadata every four minutes, without a key or a model call. A model is offered
+only if its ID ends in `:free`, every listed price is zero, it takes text in
+and out and advertises tool calling, and at least one of its hosts is free,
+takes tool calls and has served recently. Models that appear are offered right
+away; models that drop out are removed, and a chat on one switches to an
+available model. If the metadata is more than five minutes old, no OpenRouter
+request runs until it is refreshed.
+
+The free-model rules are independent of tool permissions and apply even in
 Override. Ask permits reading/searching but no commands or project changes.
 Plan holds changes until **Confirm and build**. Default uses the usual command
 and file-edit permission review. Upstream references remain read-only. Existing
@@ -210,16 +214,15 @@ Codex/Claude subscription integrations perform automatic permission reviews;
 OpenRouter cannot be selected as a reviewer or delegated worker.
 
 Changing settings stops active OpenRouter turns and checks queued messages
-against the latest approvals. A request already sent to OpenRouter cannot be
-recalled. Revoked, unavailable, repriced or identity-changed models are blocked;
-review a changed model before approving it again. An empty allowlist blocks all
-OpenRouter inference. Uncheck **Enable OpenRouter** to disconnect, or select
+against the latest settings. A request already sent to OpenRouter cannot be
+recalled. Unavailable or repriced models are blocked before every request.
+Uncheck **Enable OpenRouter** to disconnect, or select
 **Remove stored key when saving** to delete the credential.
 
 This version allows only zero-priced `:free` entries and sends zero-price limits
 on every request. It does not use automatic routers, cross-model fallback,
 paid plugins or credits. OpenRouter may choose a different host for the same
-approved model. Free-model capacity and daily limits come from OpenRouter.
+model. Free-model capacity and daily limits come from OpenRouter.
 Rate-limit errors stop the turn without automatic retries or model substitutions.
 
 Each turn is capped at 20 model requests and 8,192 output tokens per request

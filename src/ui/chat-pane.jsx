@@ -463,7 +463,13 @@ export function ChatPane({
       (m) => m.id === model && !m.disabled,
     );
     if (model && !available) {
-      setModel("");
+      // OpenRouter's free models come and go; continue on a current one.
+      const next =
+        provider === "openrouter"
+          ? connected.models.find((m) => m.isDefault && !m.disabled) ??
+            connected.models.find((m) => !m.disabled)
+          : null;
+      setModel(next?.id ?? "");
       setEffort("");
     }
   }, [provider, model, connected]);

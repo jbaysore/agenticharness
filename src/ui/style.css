@@ -59,13 +59,12 @@
 }
 .openrouter-setup { margin-top: 24px; border-top: 1px solid var(--line, #30343b); padding-top: 20px; }
 .openrouter-setup fieldset { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: 14px; }
-.openrouter-setup label:not(.openrouter-model):not(.openrouter-check) { display: grid; gap: 6px; }
-.openrouter-check, .openrouter-model { display: flex; align-items: flex-start; gap: 10px; font-size: 13px; line-height: 1.5; }
-.openrouter-check input, .openrouter-model input { flex: 0 0 auto; width: auto; margin-top: 4px; }
-.openrouter-catalog-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
-.openrouter-model-list { max-height: 280px; overflow: auto; display: grid; gap: 12px; padding: 8px 4px; }
-.openrouter-model span { min-width: 0; display: grid; gap: 2px; }
-.openrouter-model code, .openrouter-model small { overflow-wrap: anywhere; font-size: 11px; }
+.openrouter-setup label:not(.openrouter-check) { display: grid; gap: 6px; }
+.openrouter-check { display: flex; align-items: flex-start; gap: 10px; font-size: 13px; line-height: 1.5; }
+.openrouter-check input { flex: 0 0 auto; width: auto; margin-top: 4px; }
+.openrouter-available { display: grid; gap: 8px; margin-top: 16px; }
+.openrouter-model-list { max-height: 280px; overflow: auto; display: grid; gap: 6px; margin: 0; padding: 4px 0 4px 18px; font-size: 13px; }
+.openrouter-model-list code { overflow-wrap: anywhere; font-size: 11px; }
 ::selection {
   background: color-mix(in srgb, var(--agent) 38%, transparent);
 }

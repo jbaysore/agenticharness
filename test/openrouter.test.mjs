@@ -36,6 +36,15 @@ const model = (id = ID, extra = {}) => ({
   },
   ...extra,
 });
+const API = "https://openrouter.ai/api/v1/";
+// One free host serving a model with tool calls, as OpenRouter lists it.
+const host = (extra = {}) => ({
+  pricing: { prompt: "0", completion: "0", discount: 0 },
+  supported_parameters: ["tools", "tool_choice"],
+  status: 0,
+  uptime_last_30m: 100,
+  ...extra,
+});
 const json = (value, status = 200) =>
   new Response(JSON.stringify(value), {
     status,
@@ -96,6 +105,7 @@ async function fixture(
   t,
   {
     models = [model(), model(SECOND)],
+    hosts = {},
     responses = [],
     credentials: supplied,
     now,
@@ -121,6 +131,12 @@ async function fixture(
     fetch: async (url, options = {}) => {
       requests.push({ url, options });
       if (url.endsWith("/models")) return json({ data: models });
+      if (url.endsWith("/endpoints")) {
+        const id = decodeURIComponent(
+          url.slice((API + "models/").length, -"/endpoints".length),
+        );
+        return json({ data: { id, endpoints: hosts[id] ?? [host()] } });
+      }
       if (url.endsWith("/key"))
         return json({
           data: { free_model_daily_requests: { remaining: 49, limit: 50 } },
@@ -143,12 +159,11 @@ async function fixture(
     store.close();
     await rm(directory, { recursive: true, force: true });
   });
-  const approve = async (ids = [ID], overrides = {}) =>
+  const approve = async (overrides = {}) =>
     service.configure({
       revision: service.policy().revision,
       enabled: true,
       dataConsent: true,
-      allowedModels: ids,
       ...overrides,
     });
   const ctx = {
@@ -190,49 +205,77 @@ test("OpenRouter starts disabled and requires explicit data consent before any f
     revision: 0,
     enabled: false,
     dataConsent: false,
-    allowedModels: [],
   });
   await assert.rejects(runOpenRouter(f.ctx), /disabled/);
   await assert.rejects(
     callOpenRouterFile(f.ctx, "read_file", { path: "missing" }),
     /disabled/,
   );
-  await assert.rejects(f.approve([ID], { dataConsent: false }), /consent/);
+  await assert.rejects(f.approve({ dataConsent: false }), /consent/);
   assert.equal(f.requests.length, 0);
   assert.equal(f.service.policy().revision, 0);
 });
 
-test("an empty list, forged IDs, routers, aliases, paid models and unknown settings authorize zero inference", async (t) => {
+test("chats offer only free tool-calling models with a working host, without approvals", async (t) => {
   const f = await fixture(t, {
     models: [
       model(),
+      model(SECOND),
+      model("fixture/third-v1:free", { name: "A Third" }),
+      model("fixture/down-v1:free"),
       model("fixture/paid-v1", {
         pricing: { prompt: "0.01", completion: "0.02" },
       }),
+      model("fixture/no-tools-v1:free", { supported_parameters: [] }),
+      model("openrouter/free"),
+      model("~fixture/coder-latest:free"),
+      model("fixture/coder-latest:free"),
     ],
+    hosts: {
+      // Listed free, but no host currently takes tool calls or serves at all.
+      [SECOND]: [host({ supported_parameters: ["temperature"] })],
+      "fixture/down-v1:free": [host({ uptime_last_30m: 0 })],
+      "fixture/third-v1:free": [
+        host({ pricing: { prompt: "0.1", completion: "0" } }),
+        host(),
+      ],
+    },
   });
-  await f.service.catalogRefresh();
-  await f.approve([]);
-  await assert.rejects(runOpenRouter(f.ctx), /not approved/);
   await f.approve();
+  const offered = await f.service.inspect();
+  assert.deepEqual(
+    offered.models.map((m) => m.id),
+    ["fixture/third-v1:free", ID],
+  );
+  assert.equal(offered.models[0].isDefault, true);
+  assert.equal(offered.blockReason, null);
+  assert.deepEqual(
+    (await f.service.settings()).models.map((m) => m.id),
+    ["fixture/third-v1:free", ID],
+  );
+  // Ineligible catalog entries never cost an endpoint lookup.
+  assert.deepEqual(
+    f.requests
+      .filter((r) => r.url.endsWith("/endpoints"))
+      .map((r) => r.url.slice((API + "models/").length, -"/endpoints".length))
+      .sort(),
+    [ID, SECOND, "fixture/down-v1:free", "fixture/third-v1:free"].sort(),
+  );
   for (const id of [
     SECOND,
-    "fixture/coder-v1",
+    "fixture/down-v1:free",
+    "fixture/paid-v1",
+    "fixture/no-tools-v1:free",
     "openrouter/free",
-    "openrouter/auto",
-    "fixture/*",
-    "~fixture/coder-latest",
+    "~fixture/coder-latest:free",
     "fixture/coder-latest:free",
-  ]) {
+  ])
     await assert.rejects(
       runOpenRouter({ ...f.ctx, model: id }),
-      /not approved/,
+      /no longer offered/,
     );
-    await assert.rejects(f.approve([id]));
-  }
-  await assert.rejects(f.approve(["fixture/paid-v1"]), /Paid models/);
-  await assert.rejects(f.approve([ID], { allowPaid: true }), /Invalid/);
-  await assert.rejects(f.approve([ID], { models: [SECOND] }), /Invalid/);
+  await assert.rejects(f.approve({ allowPaid: true }), /Invalid/);
+  await assert.rejects(f.approve({ allowedModels: [SECOND] }), /Invalid/);
   assert.equal(f.inference().length, 0);
 });
 
@@ -362,26 +405,26 @@ test("streamed tool arguments and provider reasoning signatures survive a tool e
   assert.equal(visible, "");
 });
 
-test("expired metadata, changed identity and changed prices stop requests before inference", async (t) => {
+test("expired metadata, dropped models and changed prices stop requests before inference", async (t) => {
   let now = 0;
   const f = await fixture(t, { now: () => now });
   await f.service.catalogRefresh();
   await f.approve();
-  f.models[0].canonical_slug = "fixture/replaced-model";
+  const [offered] = f.models.splice(0, 1);
   await f.service.catalogRefresh();
-  await assert.rejects(runOpenRouter(f.ctx), /identity changed/);
-  f.models[0] = model();
+  await assert.rejects(runOpenRouter(f.ctx), /no longer offered/);
+  f.models.unshift(offered);
   await f.service.catalogRefresh();
   now = 6 * 60 * 1000;
   f.models[0].pricing.completion = "0.001";
   await assert.rejects(
     f.service.completion({ model: ID, messages: [], tools: [], maxTokens: 10 }),
-    /Zero pricing/,
+    /no longer offered/,
   );
   assert.equal(f.inference().length, 0);
 });
 
-test("background catalog refresh keeps approvals usable only while enabled", async (t) => {
+test("background catalog refresh keeps the offered models current only while enabled", async (t) => {
   let now = 0;
   const f = await fixture(t, { now: () => now });
   const catalogReads = () =>
@@ -391,16 +434,18 @@ test("background catalog refresh keeps approvals usable only while enabled", asy
   await f.service.catalogRefresh();
   await f.approve();
   now = 6 * 60 * 1000;
-  assert.match(
-    (await f.service.inspect()).models[0].description,
-    /fresh catalog/,
-  );
+  const stale = await f.service.inspect();
+  assert.equal(stale.models.length, 0);
+  assert.match(stale.blockReason, /Checking/);
   let announced = 0;
   f.service.on("catalog", () => announced++);
+  f.models.push(model("fixture/new-v1:free", { name: "New Fixture" }));
   await f.service.backgroundRefresh();
   assert.equal(announced, 1);
-  assert.equal((await f.service.inspect()).models[0].disabled, false);
-  assert.equal(f.service.policy().allowedModels.length, 1);
+  assert.deepEqual(
+    (await f.service.inspect()).models.map((m) => m.id),
+    [ID, SECOND, "fixture/new-v1:free"],
+  );
   assert.equal(f.inference().length, 0);
 });
 
@@ -429,9 +474,9 @@ test("revocation while loading a key is rechecked before dispatch", async (t) =>
     maxTokens: 10,
   });
   await loading;
-  await f.approve([]);
+  await f.approve({ enabled: false });
   release("fake-fixture-key");
-  await assert.rejects(request, /not approved|settings changed/);
+  await assert.rejects(request, /disabled|settings changed/);
   assert.equal(f.inference().length, 0);
 });
 
@@ -485,7 +530,7 @@ test("revocation cancels a streaming turn and prevents queued work from dispatch
     provider: "openrouter",
     model: ID,
   });
-  await f.approve([]);
+  await f.approve({ enabled: false });
   await task;
   assert.equal(f.inference().length, 1);
   assert.equal(
@@ -824,7 +869,7 @@ test("interrupted tools are reconciled without replaying the command", async (t)
   );
 });
 
-test("server admission and queued work recheck approval independently of the model picker", async (t) => {
+test("server admission and queued work recheck the offered models independently of the model picker", async (t) => {
   const f = await fixture(t),
     controller = new Controller(f.store, {
       dataDir: f.directory,
@@ -836,18 +881,19 @@ test("server admission and queued work recheck approval independently of the mod
   await f.service.catalogRefresh();
   await f.approve();
   await controller.refreshOpenRouter();
-  controller.providers[0].models.push({ id: SECOND, efforts: [] }); // forged/stale UI catalog
+  const forged = "fixture/forged-v1:free";
+  controller.providers[0].models.push({ id: forged, efforts: [] }); // forged/stale UI catalog
   assert.throws(
     () =>
       controller.prepareSend(f.ctx.chat.id, {
         actionId: "openrouter-forged-model",
         provider: "openrouter",
-        model: SECOND,
+        model: forged,
         text: "Task",
       }),
-    /not approved/,
+    /no longer offered/,
   );
-  await f.approve([]);
+  await f.approve({ enabled: false });
   assert.throws(() =>
     controller.send(f.ctx.chat.id, {
       actionId: "openrouter-revoked-model",
@@ -871,7 +917,7 @@ test("provider instructions and execution restrictions stay separate from subscr
     provider: "codex",
     scope: "all",
   });
-  assert.match(openrouter, /server-approved free model/);
+  assert.match(openrouter, /server-checked free model/);
   assert.doesNotMatch(
     openrouter,
     /Use only the current subscription integration/,

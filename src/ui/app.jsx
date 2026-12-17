@@ -1988,7 +1988,7 @@ function App() {
       {modal === "connections" && (
         <Modal title="Connections & usage" wide onClose={() => setModal(null)}>
           <div className="modal-intro">
-            <p>Codex and Claude Code use native subscription sign-in. OpenRouter uses a separate, approved free-model connection.</p>
+            <p>Codex and Claude Code use native subscription sign-in. OpenRouter uses a separate connection to its current free models.</p>
             <button
               className="secondary"
               disabled={busy}
