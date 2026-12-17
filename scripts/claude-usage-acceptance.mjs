@@ -234,18 +234,20 @@ try {
       name: "Connections & usage",
       exact: true,
     });
+    await connections.getByRole("tab", { name: /^Claude Code/ }).click();
     await expect(connections.getByRole("link", { name: "Open Claude resets" })).toBeVisible();
     await expect(connections.getByRole("button", { name: "Refresh usage", exact: true })).toBeVisible();
-    await expect(connections.getByText("Cursor", { exact: true })).toBeVisible();
-    await expect(connections.locator(".connection.cursor .cursor-reset")).toHaveText(
-      cursorResetLabel(Number(cursorResetAt)),
-    );
     await expect(connections.getByRole("status")).toHaveText(
       /Stale · last confirmed at/,
     );
     await expect(
       connections.getByText("74% remaining", { exact: true }),
     ).toBeVisible();
+    await connections.getByRole("tab", { name: /^Cursor/ }).click();
+    await expect(connections.locator(".connection.cursor .cursor-reset")).toHaveText(
+      cursorResetLabel(Number(cursorResetAt)),
+    );
+    await connections.getByRole("tab", { name: /^Claude Code/ }).click();
     await connections.getByRole("button", { name: "Close dialog", exact: true }).click();
     publish(reading(28));
     await expect(page.locator(".usage-chip.claude")).toHaveAttribute(
@@ -328,11 +330,12 @@ try {
     name: "Connections & usage",
     exact: true,
   });
+  await exhaustedConnections.getByRole("tab", { name: /^Claude Code/ }).click();
   await expect(exhaustedConnections.getByText("0% remaining", { exact: true })).toBeVisible();
   await expect(exhaustedConnections.getByText("73% remaining", { exact: true })).toBeVisible();
   await expect(
     exhaustedConnections.getByText("Quota information unavailable through this integration"),
-  ).toHaveCount(1);
+  ).toHaveCount(0);
   await exhaustedConnections.getByRole("button", { name: "Close dialog", exact: true }).click();
   await page.locator(".usage-glance-trigger").click();
   let releaseRefresh, refreshCalls = 0;
@@ -353,6 +356,7 @@ try {
   await expect(popover.getByText("Out of usage", { exact: true })).toHaveCount(0);
   await page.locator(".usage-popover-link").click();
   const connections = page.getByRole("dialog", { name: "Connections & usage", exact: true });
+  await connections.getByRole("tab", { name: /^Claude Code/ }).click();
   releaseRefresh = null;
   await connections.getByRole("button", { name: "Refresh usage", exact: true }).click();
   await expect(connections.getByRole("button", { name: "Checking…", exact: true })).toHaveCount(2);

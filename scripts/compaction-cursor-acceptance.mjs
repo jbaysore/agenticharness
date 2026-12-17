@@ -56,6 +56,7 @@ try {
   await page.locator(".usage-glance-trigger").click();
   await page.getByRole("button", { name: "Connections & usage…" }).click();
   const connections = page.getByRole("dialog", { name: "Connections & usage" });
+  await connections.getByRole("tab", { name: /^Cursor/ }).click();
   const cursorRow = connections.locator("section.connection.cursor");
   await expect(cursorRow).toContainText("Turned off");
   await expect(cursorRow.getByRole("button", { name: "Turn on" })).toBeVisible();

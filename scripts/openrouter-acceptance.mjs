@@ -120,6 +120,7 @@ try {
     .getByRole("button", { name: /Connections & usage/ })
     .first()
     .click();
+  await page.getByRole("tab", { name: /^OpenRouter/ }).click();
   const setup = page.getByRole("region", { name: "OpenRouter setup" });
   await expect(
     setup.getByLabel("Enable OpenRouter", { exact: true }),
@@ -167,6 +168,7 @@ try {
     .getByRole("button", { name: /Connections & usage/ })
     .first()
     .click();
+  await page.getByRole("tab", { name: /^OpenRouter/ }).click();
   await setup.getByLabel("Enable OpenRouter", { exact: true }).uncheck();
   await setup.getByRole("button", { name: "Save connection" }).click();
   await expect(setup.getByRole("status")).toHaveText(
@@ -189,6 +191,7 @@ try {
     .getByRole("button", { name: /Connections & usage/ })
     .first()
     .click();
+  await mobile.getByRole("tab", { name: /^OpenRouter/ }).click();
   const mobileSetup = mobile.getByRole("region", { name: "OpenRouter setup" });
   await mobileSetup
     .getByRole("button", { name: "Save connection" })

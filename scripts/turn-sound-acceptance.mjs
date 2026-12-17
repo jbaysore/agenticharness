@@ -69,6 +69,7 @@ try {
     });
     if (await sidebar.isVisible()) await sidebar.click();
     await target.getByRole("button", { name: "Connections & usage" }).click();
+    await target.getByRole("tab", { name: "Sounds" }).click();
   };
   const toggle = (target) =>
     target.getByRole("checkbox", {

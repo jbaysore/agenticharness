@@ -292,7 +292,7 @@ export function ModelPicker({
                   type="button"
                   onClick={() => {
                     close();
-                    onOpenConnections();
+                    onOpenConnections(browsingProvider?.id);
                   }}
                 >
                   Connections &amp; usage

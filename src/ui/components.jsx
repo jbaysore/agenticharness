@@ -138,7 +138,7 @@ export function Markdown({ text }) {
     />
   );
 }
-export function Modal({ title, children, onClose, wide = false }) {
+export function Modal({ title, children, onClose, wide = false, className = "" }) {
   return (
     <div
       className="modal-scrim"
@@ -147,7 +147,7 @@ export function Modal({ title, children, onClose, wide = false }) {
       }}
     >
       <section
-        className={"modal " + (wide ? "wide" : "")}
+        className={"modal " + (wide ? "wide " : "") + className}
         role="dialog"
         aria-modal="true"
         aria-label={title}

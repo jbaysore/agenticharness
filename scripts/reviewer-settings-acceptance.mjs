@@ -104,6 +104,7 @@ try {
       .getByRole("button", { name: "Connections & usage", exact: true })
       .click();
     await expect(target.getByRole("dialog")).toBeVisible();
+    await target.getByRole("tab", { name: "Reviewing agents" }).click();
   };
   const save = async (target) => {
     await target

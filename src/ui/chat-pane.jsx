@@ -1427,7 +1427,7 @@ export function ChatPane({
           </div>
         ) : (
           connected?.blockReason && (
-            <button className="billing-notice" onClick={onOpenConnections}>
+            <button className="billing-notice" onClick={() => onOpenConnections(connected.id)}>
               <span className="status-dot warning" />
               {connected.blockReason}
               <span className="notice-more">View setup ↗</span>

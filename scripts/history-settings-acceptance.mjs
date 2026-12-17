@@ -49,6 +49,7 @@ try {
     });
     if (await sidebar.isVisible()) await sidebar.click();
     await target.getByRole("button", { name: "Connections & usage" }).click();
+    await target.getByRole("tab", { name: "Conversation history" }).click();
     await expect(settings(target)).toBeVisible();
   };
   const noOverflow = async (target) => {

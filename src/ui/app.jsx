@@ -10,7 +10,6 @@ import { refreshQueue } from "./refresh-queue.mjs";
 import { resolveFileLink } from "./file-links.mjs";
 import { installListCopy } from "./list-copy.mjs";
 import { mergeContextSnapshots } from "./context.mjs";
-import { serverClock } from "./clock.mjs";
 import { createTurnSound } from "./turn-sound.mjs";
 import { Icon, Mark, Modal } from "./components.jsx";
 import { ChatPane } from "./chat-pane.jsx";
@@ -23,23 +22,18 @@ import {
 } from "./terminal-session.jsx";
 import { terminalGroups } from "./terminal-groups.mjs";
 import { BrowserPane } from "./browser-pane.jsx";
-import { RulesModal, ReviewerSettingsForm } from "./rules-modal.jsx";
+import { RulesModal } from "./rules-modal.jsx";
 import { SkillsModal } from "./skills-modal.jsx";
 import { ReportsModal } from "./reports-modal.jsx";
 import { UsageGlance } from "./usage-glance.jsx";
-import { ClaudeResets } from "./claude-resets.jsx";
-import { ClaudeSignIn } from "./claude-sign-in.jsx";
-import { OpenRouterSettings } from "./openrouter-settings.jsx";
+import { ConnectionsModal } from "./connections-modal.jsx";
 import { readPendingRestart, useRestartProgress } from "./restart-progress.jsx";
 import {
   activeChats,
   attentionCount,
-  cursorMonthlyReset,
-  cursorResetLabel,
   pinnedChats,
   recentChats,
   sidebarOrder,
-  usageVerificationLabel,
   workspacePeers,
   workspacePeersLabel,
 } from "./status.mjs";
@@ -150,7 +144,7 @@ function App() {
     [modal, setModal] = useState(null),
     [online, setOnline] = useState(true),
     [busy, setBusy] = useState(false),
-    [savingHistory, setSavingHistory] = useState(false);
+    [connectionsSection, setConnectionsSection] = useState(null);
   const {
     layout,
     setLayout,
@@ -1167,6 +1161,12 @@ function App() {
       report(e);
     }
   };
+  // A section names an agent or setting to show; without one the dialog
+  // reopens where it was left.
+  const openConnections = (section) => {
+    if (typeof section === "string") setConnectionsSection(section);
+    setModal("connections");
+  };
   const refreshProviders = action(async () => {
     setBusy(true);
     try {
@@ -1543,7 +1543,7 @@ function App() {
         <div className="sidebar-bottom">
           <button
             className="sidebar-action"
-            onClick={() => setModal("connections")}
+            onClick={() => openConnections()}
           >
             <Icon name="settings" />
             <span>Connections & usage</span>
@@ -1621,7 +1621,7 @@ function App() {
           </div>
           <UsageGlance
             providers={state.providers}
-            onOpenConnections={() => setModal("connections")}
+            onOpenConnections={openConnections}
             onRefresh={refreshProviders}
             refreshing={busy}
           />
@@ -1811,7 +1811,7 @@ function App() {
                 stageSend={stageSend}
                 refresh={refresh}
                 report={report}
-                onOpenConnections={() => setModal("connections")}
+                onOpenConnections={openConnections}
                 onDismissUsage={() =>
                   p.chatId && action(() => dismissUsage(p.chatId))()
                 }
@@ -1986,295 +1986,21 @@ function App() {
         </Modal>
       )}
       {modal === "connections" && (
-        <Modal title="Connections & usage" wide onClose={() => setModal(null)}>
-          <div className="modal-intro">
-            <p>Codex and Claude Code use native subscription sign-in. OpenRouter uses a separate connection to its current free models.</p>
-            <button
-              className="secondary"
-              disabled={busy}
-              onClick={refreshProviders}
-            >
-              <Icon name="refresh" size={14} />
-              {busy ? "Checking…" : "Refresh"}
-            </button>
-          </div>
-          <div className="connections">
-            {state.providers.map((p) => {
-              const usageLabel = usageVerificationLabel(p, serverClock.now());
-              return (
-              <section className={"connection " + p.id} key={p.id}>
-                <header>
-                  <span className={"provider-dot " + p.id} />
-                  <h3>{p.name}</h3>
-                  <span className={"badge " + (p.connected ? "ok" : "off")}>
-                    {p.connected ? "Connected" : "Not connected"}
-                  </span>
-                </header>
-                <p>
-                  {p.route} <span className="muted">· {p.plan}</span>
-                </p>
-                {p.blockReason && <p className="error-text">{p.blockReason}</p>}
-                {p.signIn && (
-                  <ClaudeSignIn
-                    request={p.signIn}
-                    disabled={busy}
-                    report={report}
-                    onProviders={(providers) =>
-                      setState((s) => ({ ...s, providers }))
-                    }
-                  />
-                )}
-                {usageLabel && (
-                  <p className="muted small" role="status" title={p.usage.lastConfirmedAt}>
-                    {usageLabel}
-                  </p>
-                )}
-                {p.id === "openrouter" && p.usage?.requestsRemaining != null ? (
-                  <p>{p.usage.requestsRemaining} of {p.usage.requestsLimit} free-model requests remaining today.</p>
-                ) : (p.usage?.windows ?? []).some(
-                  (w) => typeof w.usedPercent === "number",
-                ) ? (
-                  p.usage.windows
-                    .filter((w) => typeof w.usedPercent === "number")
-                    .map((w, i) => (
-                    <div className="usage-meter" key={i}>
-                      <div>
-                        <span>
-                          {w.label ?? w.bucket}
-                          {w.windowMinutes
-                            ? " · " +
-                              (w.windowMinutes >= 1440
-                                ? Math.round(w.windowMinutes / 1440) + " days"
-                                : Math.round(w.windowMinutes / 60) + " hours")
-                            : ""}
-                        </span>
-                        <strong>
-                          {Math.max(0, 100 - w.usedPercent)}% remaining
-                        </strong>
-                      </div>
-                      <progress
-                        max="100"
-                        value={Math.max(0, 100 - w.usedPercent)}
-                      />
-                      <small>
-                        {w.resetsAt
-                          ? "Resets " +
-                            new Date(
-                              typeof w.resetsAt === "number"
-                                ? w.resetsAt * 1000
-                                : w.resetsAt,
-                            ).toLocaleString()
-                          : ""}
-                      </small>
-                    </div>
-                  ))
-                ) : (
-                  <>
-                    {p.id === "cursor" && (
-                      <p
-                        className="cursor-reset"
-                        title="Assumed noon local time on the 14th of each month"
-                      >
-                        {cursorResetLabel(cursorMonthlyReset(serverClock.now()))}
-                      </p>
-                    )}
-                    <div className="unavailable">
-                      Quota information unavailable through this integration
-                    </div>
-                  </>
-                )}
-                {p.note && <p className="muted small">{p.note}</p>}
-                {p.id === "claude" && (
-                  <ClaudeResets onRefresh={refreshProviders} refreshing={busy} />
-                )}
-                {p.id === "cursor" && (
-                  <div className="confirmation">
-                    <a
-                      href="https://cursor.com/dashboard"
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      Open Cursor spending settings ↗
-                    </a>
-                    <button
-                      className="secondary"
-                      onClick={action(async () => {
-                        const r = await api("/api/providers/cursor/confirm", {
-                          disabled: true,
-                        });
-                        setState((s) => ({ ...s, providers: r.providers }));
-                      })}
-                    >
-                      I’ve verified on-demand usage is off
-                    </button>
-                    <small>
-                      This confirmation stays with the signed-in Cursor account.
-                      Model responses are not billing proof.
-                    </small>
-                    <button
-                      className="secondary"
-                      onClick={action(async () => {
-                        const r = await api("/api/providers/cursor/enabled", { enabled: false });
-                        setState((s) => ({ ...s, cursorEnabled: r.cursorEnabled, providers: r.providers }));
-                      })}
-                    >
-                      Turn off Cursor
-                    </button>
-                  </div>
-                )}
-                <div className="capability-list">
-                  <span>{p.capabilities?.nativeResume === false ? "Harness transcript" : "Native sessions"}</span>
-                  {p.capabilities?.nativeSubagents && (
-                    <span>Native subagents</span>
-                  )}
-                  <span>
-                    {p.capabilities?.effort
-                      ? "Effort controls"
-                      : p.id === "openrouter" ? "Model defaults" : "Fixed effort presets"}
-                  </span>
-                </div>
-              </section>
-              );
-            })}
-            {state.cursorEnabled === false && (
-              <section className="connection cursor">
-                <header>
-                  <span className="provider-dot cursor" />
-                  <h3>Cursor</h3>
-                  <span className="badge off">Turned off</span>
-                </header>
-                <p className="muted small">
-                  Cursor is hidden from the header and agent menus and does not run.
-                  Earlier Cursor chats stay readable and continue on another agent.
-                </p>
-                <button
-                  className="secondary"
-                  disabled={busy}
-                  onClick={action(async () => {
-                    const r = await api("/api/providers/cursor/enabled", { enabled: true });
-                    setState((s) => ({ ...s, cursorEnabled: r.cursorEnabled, providers: r.providers }));
-                  })}
-                >
-                  Turn on
-                </button>
-              </section>
-            )}
-          </div>
-          <OpenRouterSettings onChanged={async () => {
-            const next = await api("/api/state");
-            setState((prior) => ({ ...prior, providers: next.providers }));
-          }} />
-          {state.rules && (
-            <ReviewerSettingsForm
-              rules={state.rules}
-              providers={state.providers}
-              onSaved={refresh}
-            />
-          )}
-          <section className="sound-settings">
-            <h3>Sounds</h3>
-            <label>
-              <input
-                type="checkbox"
-                checked={soundEnabled}
-                aria-describedby="sound-settings-help"
-                onChange={(e) => {
-                  turnSound.setEnabled(e.target.checked);
-                  setSoundEnabled(e.target.checked);
-                }}
-              />
-              Play a sound when an agent finishes
-            </label>
-            <p id="sound-settings-help">
-              A soft chime for completed turns in any chat. Saved in this browser.
-            </p>
-            <button className="secondary" onClick={() => turnSound.preview()}>
-              Preview sound
-            </button>
-          </section>
-          <section className="history-settings">
-            <h3>Conversation history</h3>
-            <label>
-              History for new conversations
-              <select
-                value={state.settings?.defaultHistoryScope ?? "all"}
-                disabled={savingHistory}
-                aria-describedby="history-settings-help"
-                onChange={(e) => {
-                  setSavingHistory(true);
-                  api(
-                    "/api/settings",
-                    { defaultHistoryScope: e.target.value },
-                    "PATCH",
-                  )
-                    .then((settings) => setState((s) => ({ ...s, settings })))
-                    .catch(report)
-                    .finally(() => setSavingHistory(false));
-                }}
-              >
-                <option value="none">This conversation</option>
-                <option value="project">This project</option>
-                <option value="all">All projects</option>
-              </select>
-            </label>
-            <p id="history-settings-help">
-              Choose which saved conversations agents can search. Saved on this
-              host and applied to new conversations. Existing conversations keep
-              their current history access.
-            </p>
-          </section>
-          <section className="remote-settings">
-            <h3>Remote access</h3>
-            <p>
-              {state.remoteOrigin ? (
-                <>
-                  Private remote address:{" "}
-                  <a href={state.remoteOrigin}>{state.remoteOrigin}</a>
-                </>
-              ) : (
-                "This host is currently available only on this computer. Secure remote access setup is pending."
-              )}
-            </p>
-            <button
-              className="secondary"
-              onClick={action(async () => {
-                const b = await api("/api/backup", {});
-                report(
-                  { message: "Backup saved on the Windows host: " + b.path },
-                  "info",
-                );
-              })}
-            >
-              Back up workspace
-            </button>
-            <button
-              className="secondary"
-              disabled={busy}
-              onClick={action(async () => {
-                setBusy(true);
-                try {
-                  const result = await api("/api/history/import", {});
-                  await refresh();
-                  report(
-                    {
-                      message: result.imported
-                        ? `Imported ${result.imported} conversations from Cursor, Codex, and Claude.`
-                        : "No new local conversations to import.",
-                    },
-                    "info",
-                  );
-                } finally {
-                  setBusy(false);
-                }
-              })}
-            >
-              {busy ? "Importing…" : "Import local conversations"}
-            </button>
-            <a className="export-link" href="/api/export" download>
-              Export conversation history ↓
-            </a>
-          </section>
-        </Modal>
+        <ConnectionsModal
+          state={state}
+          setState={setState}
+          busy={busy}
+          action={action}
+          report={report}
+          refresh={refresh}
+          refreshProviders={refreshProviders}
+          turnSound={turnSound}
+          soundEnabled={soundEnabled}
+          setSoundEnabled={setSoundEnabled}
+          section={connectionsSection}
+          onSection={setConnectionsSection}
+          onClose={() => setModal(null)}
+        />
       )}
       {modal === "rules" && state.rules && (
         <RulesModal

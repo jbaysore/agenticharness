@@ -250,6 +250,10 @@ try {
     .getByRole("button", { name: "Connections & usage", exact: true })
     .click();
   await expect(page.getByRole("dialog")).toBeVisible();
+  // The empty agent's own section opens.
+  await expect(
+    page.getByRole("tab", { name: /^Cursor/ }),
+  ).toHaveAttribute("aria-selected", "true");
   expect(errors).toEqual([]);
   console.log(
     "Model menu checks passed: provider/model/effort hierarchy, keyboard and touch, cancellation, disabled and empty models, saved selections, and correct send payloads.",
