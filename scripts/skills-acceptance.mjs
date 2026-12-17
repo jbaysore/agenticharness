@@ -7,6 +7,7 @@ import { chromium, expect } from "@playwright/test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { openSidebarMenu } from "./sidebar-helpers.mjs";
 
 const dir = await mkdtemp(join(tmpdir(), "harness-skills-ui-"));
 const app = await createHarness({
@@ -58,6 +59,7 @@ try {
     await expect(reply).toContainText("Done: " + text);
   };
 
+  await openSidebarMenu(page, "Settings");
   await skillsButton.click();
   await dialog.getByRole("button", { name: "Create skill" }).click();
   await expect(dialog.getByRole("alert")).toContainText("Give the skill a name");
@@ -117,6 +119,7 @@ try {
   await expect(box).toHaveValue("");
   await modeSelect.selectOption("default");
 
+  await openSidebarMenu(page, "Settings");
   await skillsButton.click();
   await dialog.getByRole("button", { name: "Delete Review notes" }).click();
   await expect(dialog.getByRole("status")).toContainText("Deleted Review notes.");

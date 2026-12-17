@@ -3,6 +3,7 @@ import { chromium, expect, devices } from "@playwright/test";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { resolve } from "node:path";
 import { createHarness } from "../src/server.mjs";
+import { openSidebarMenu } from "./sidebar-helpers.mjs";
 
 await mkdir(".local/screenshots", { recursive: true });
 const app = await createHarness({
@@ -48,6 +49,7 @@ try {
       exact: true,
     });
     if (await sidebar.isVisible()) await sidebar.click();
+    await openSidebarMenu(target, "Settings");
     await target.getByRole("button", { name: "Connections & usage" }).click();
     await target.getByRole("tab", { name: "Conversation history" }).click();
     await expect(settings(target)).toBeVisible();

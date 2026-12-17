@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { createHarness } from "../src/server.mjs";
 import { WorkerUnavailable } from "../src/providers/workers.mjs";
 import { chooseModel } from "./model-picker-helpers.mjs";
+import { openSidebarMenu } from "./sidebar-helpers.mjs";
 
 await mkdir(".local/screenshots", { recursive: true });
 const app = await createHarness({
@@ -100,6 +101,7 @@ try {
       exact: true,
     });
     if (await sidebar.isVisible()) await sidebar.click();
+    await openSidebarMenu(target, "Settings");
     await target
       .getByRole("button", { name: "Connections & usage", exact: true })
       .click();

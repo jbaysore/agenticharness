@@ -164,7 +164,15 @@ manually. Confirmed owner pauses do not block Harness updates.
 Three projects are configured on the delivery PC: Agentic Harness, linescience,
 and linescience-personal. Only linescience-personal lists linescience as an
 upstream reference. The reverse relationship is absent. Add more folders with
-the **+** beside Projects. Each folder retains its own Git state.
+the **+** in the sidebar Projects menu. Each folder retains its own Git state.
+
+The sidebar opens on a short main menu: New conversation, Mission control,
+Search conversations, then **Projects**, **Recents**, **Terminals** and
+**Settings**, followed by the **Active** and **Pinned** chats. Each of those four
+rows opens its own menu in the sidebar; **Back** (or Escape) returns to the main
+menu. Settings holds Connections & usage, Agent rules, Skills, Automations and
+Failure reports, and its row shows **!** when one of them needs a look. The
+open menu is remembered after a reload.
 
 Drag the inside edge of either sidebar to change its width. You can also focus
 the edge with Tab and use the left/right arrows (Shift for larger steps), Home
@@ -179,7 +187,7 @@ full limits and reset times, and the details button beside the mode picker for
 history and workspace information. Return adds a new line on phones; tap Send
 to submit (Ctrl+Enter or Command+Enter also sends). The composer and dialogs
 follow the visible space above the keyboard. The sidebar scrolls on short screens
-so its settings remain reachable.
+so every menu remains reachable.
 
 ## OpenRouter
 
@@ -257,7 +265,7 @@ once. One, two, or three sit side by side; four fill a two-by-two grid:
 
 Sidebar rows mark what a chat is doing: a pulsing dot while it works, **!** when
 it waits for your approval, **×** when it stopped before finishing, and a solid
-dot when it finished since you last looked. **Active** at the top of the sidebar
+dot when it finished since you last looked. **Active** on the sidebar main menu
 lists those chats from every project, and the window title counts the ones
 waiting on you. A chat shown in a visible window counts as looked at. Hover a
 row to rename, pin, or archive it. Pinned chats stay at the top of their
@@ -316,7 +324,7 @@ cannot tell which chat made an edit while turns overlap.
 
 ## Skills
 
-**Skills** in the sidebar is where you write a skill: a name and the instructions
+**Skills** in the sidebar Settings menu is where you write a skill: a name and the instructions
 an agent should follow. Harness stores it and gives it a slash command from the
 name, so Review notes becomes `/review-notes`. A skill you create here is not a
 Cursor skill, a Claude Code skill, or a Codex skill, so the same command works
@@ -336,7 +344,7 @@ usage each time.
 
 ## Failure reports
 
-**Failure reports** in the sidebar finds where agents went wrong across all
+**Failure reports** in the sidebar Settings menu finds where agents went wrong across all
 projects. **Prepare the first report** (later, **Prepare the next report**)
 has the host read history on a background thread, with no model calls. It
 collects denials (auto-review, Goal mode and your declines), failed commands and
@@ -369,7 +377,7 @@ agent is out of usage, the preview stays and can be run again.
 
 ## Automations
 
-Open **Automations** in the sidebar. Choose **New automation** or a template.
+Open **Automations** in the sidebar Settings menu. Choose **New automation** or a template.
 You can also ask an agent to draft an automation in chat, then select
 **Review automation**. Check the scope, instructions, model and permission
 before choosing **Approve and enable**. Nothing is enabled by installing
@@ -449,7 +457,7 @@ replies ending on a separate NO_CHANGE line stay silent.
 
 ## Agent rules
 
-**Agent rules** in the sidebar holds standing rules that every agent receives at
+**Agent rules** in the sidebar Settings menu holds standing rules that every agent receives at
 the start of each turn, in every project. Changes apply to the next turn;
 reviewer choices apply to the next review, even during an active turn.
 
@@ -858,9 +866,9 @@ Save a project decision with its source conversation. **Flag stale** keeps the
 evidence while excluding the note from automatic handoffs. Refresh a decision by
 saving a new evidence-backed note; the old flagged note remains inspectable.
 
-**New terminal** in the sidebar opens PowerShell in the selected project as its
+**New terminal** in the sidebar Terminals menu opens PowerShell in the selected project as its
 own pane, the way a conversation opens. Ctrl-click opens it beside the current
-pane. Open terminals are listed under **Terminals** in the sidebar; closing a
+pane. Open terminals are listed in that menu; closing a
 pane keeps the shell running, and the **End** button or the sidebar close button
 stops it. The Terminal tab in the work panel starts shells in the focused
 chat's worktree.
@@ -873,8 +881,7 @@ Git for Windows install folders) and starts as a login shell in the project
 folder. Each tab is its own
 shell and keeps running while hidden or while the pane is closed. Ending a
 terminal stops all of its tabs. Up to sixteen tabs can be open in total.
-The **Terminals** section of the sidebar folds away, and stays folded after a
-reload. A terminal that nobody has run a command in is removed, not kept, when
+A terminal that nobody has run a command in is removed, not kept, when
 its pane is closed or replaced; once any tab has had a line submitted, it stays
 in the list until you end it.
 

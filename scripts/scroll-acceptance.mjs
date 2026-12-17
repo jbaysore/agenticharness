@@ -3,6 +3,7 @@ import { chromium, expect, devices } from "@playwright/test";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { resolve } from "node:path";
 import { createHarness } from "../src/server.mjs";
+import { openSidebarMenu } from "./sidebar-helpers.mjs";
 
 await mkdir(".local", { recursive: true });
 const dataDir = await mkdtemp(resolve(".local/scroll-acceptance-"));
@@ -81,6 +82,7 @@ try {
   // Different conversations and side-by-side panes retain separate positions.
   const sidebarChat = (title) =>
     page.locator(".sidebar").getByRole("button", { name: title, exact: true });
+  await openSidebarMenu(page, "Projects");
   await sidebarChat(chats[1].title).click();
   await at(messages(page, chats[1].title), 0);
   await scroll(messages(page, chats[1].title), 600);

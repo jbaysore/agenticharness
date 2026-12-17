@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHarness } from "../src/server.mjs";
 import { chooseModel } from "./model-picker-helpers.mjs";
+import { openSidebarMenu, showSidebarMain } from "./sidebar-helpers.mjs";
 
 const dir = await mkdtemp(join(tmpdir(), "harness-directoryless-browser-")),
   projectPath = join(dir, "project");
@@ -102,7 +103,9 @@ try {
   await expect(
     page.getByText("General chat reply", { exact: true }),
   ).toBeVisible();
+  await openSidebarMenu(page, "Projects");
   await expect(page.locator(".project")).toHaveCount(1);
+  await showSidebarMain(page);
   await page
     .getByRole("button", { name: "Search conversations", exact: true })
     .click();
@@ -114,6 +117,7 @@ try {
   await expect(page.locator(".search-results button")).toHaveCount(1);
   await page.getByRole("button", { name: "Close dialog", exact: true }).click();
 
+  await openSidebarMenu(page, "Projects");
   await newChat.click();
   await expect(trigger).toBeVisible();
   const second = app.store.conversations().find((c) => c.id !== first.id);

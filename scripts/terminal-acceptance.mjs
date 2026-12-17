@@ -5,6 +5,7 @@ import { chromium, expect } from "@playwright/test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { openSidebarMenu, showSidebarMain } from "./sidebar-helpers.mjs";
 
 const dir = await mkdtemp(join(tmpdir(), "harness-terminal-")),
   app = await createHarness({
@@ -40,6 +41,7 @@ try {
   ).newPage();
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(app.runtime.origin + "/#pair=" + app.auth.pairing());
+  await openSidebarMenu(page, "Terminals");
   await page.getByRole("button", { name: "New terminal", exact: true }).click();
   const sidebar = page.locator(".sidebar");
   await expect(sidebar.getByRole("group", { name: "Terminals" })).toContainText(
@@ -303,6 +305,7 @@ try {
 
   // A terminal nothing was run in is dropped when its pane goes away; one
   // that was used stays in the sidebar.
+  await openSidebarMenu(page, "Terminals");
   await page.getByRole("button", { name: "New terminal", exact: true }).click();
   await page.locator(".xterm-helper-textarea").fill("echo kept");
   await page.locator(".xterm-helper-textarea").press("Enter");
@@ -311,28 +314,28 @@ try {
   await expect(page.locator(".terminal-row")).toHaveCount(1);
   const kept = app.terminals.list().length;
   expect(kept).toBe(1);
+  await openSidebarMenu(page, "Terminals");
   await page.getByRole("button", { name: "New terminal", exact: true }).click();
   await expect.poll(() => app.terminals.list().length).toBe(kept + 1);
   await page.locator(".xterm-helper-textarea").fill("typed but not sent");
   await page.locator(".new-chat").click();
   await expect.poll(() => app.terminals.list().length).toBe(kept);
   await expect(page.locator(".terminal-row")).toHaveCount(1);
+  await openSidebarMenu(page, "Terminals");
   await page.getByRole("button", { name: "New terminal", exact: true }).click();
   await expect.poll(() => app.terminals.list().length).toBe(kept + 1);
   await page.locator(".terminal-pane").getByLabel("Close pane").click();
   await expect.poll(() => app.terminals.list().length).toBe(kept);
   await expect(page.locator(".terminal-row")).toHaveCount(1);
 
-  // The Terminals section folds away, and stays that way after a reload.
-  const toggle = page.getByRole("button", { name: /^Terminals/ });
-  await expect(toggle).toHaveAttribute("aria-expanded", "true");
-  await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-expanded", "false");
-  await expect(page.locator(".terminal-row")).toBeHidden();
+  // The Terminals menu is still open after a reload, and Back leaves it.
   await page.reload();
+  await expect(page.locator(".terminal-row")).toHaveCount(1);
+  await showSidebarMain(page);
+  await expect(page.locator(".terminal-row")).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: /^Terminals/ }),
-  ).toHaveAttribute("aria-expanded", "false");
+    page.getByRole("button", { name: "Terminals", exact: true }),
+  ).toContainText("1");
   expect(errors).toEqual([]);
   console.log(
     `Terminal pane checks passed: real PowerShell/Command Prompt/Git Bash, native clipboard shortcuts and buttons, Ctrl+C interrupt, click to place the cursor, ordered typing (${typingLatency} ms for a 25-character command, no per-key HTTP), splits, tabs, reload and cleanup.`,

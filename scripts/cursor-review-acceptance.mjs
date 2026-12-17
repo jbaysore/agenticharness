@@ -4,6 +4,7 @@ import { mkdir, mkdtemp } from "node:fs/promises";
 import { resolve } from "node:path";
 import { createHarness } from "../src/server.mjs";
 import { chooseModel } from "./model-picker-helpers.mjs";
+import { openSidebarMenu } from "./sidebar-helpers.mjs";
 
 await mkdir(".local/screenshots", { recursive: true });
 const app = await createHarness({
@@ -86,6 +87,7 @@ try {
     "title",
     /managerial choice/,
   );
+  await openSidebarMenu(page, "Settings");
   await page.getByRole("button", { name: "Agent rules" }).click();
   await expect(
     page.getByText("It asks you only for a managerial choice the task did not already settle.", { exact: false }),

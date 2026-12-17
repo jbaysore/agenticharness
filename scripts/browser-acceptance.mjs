@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createHarness } from "../src/server.mjs";
 import { chooseModel } from "./model-picker-helpers.mjs";
+import { openSidebarMenu } from "./sidebar-helpers.mjs";
 const app = await createHarness({
   dataDir: resolve(".local/acceptance"),
   port: 0,
@@ -177,6 +178,7 @@ try {
   });
   await phone.getByLabel("Close work panel").click();
   await phone.getByLabel("Show sidebar").click();
+  await openSidebarMenu(phone, "Settings");
   await phone.getByRole("button", { name: /Connections & usage/ }).click();
   await expect(phone.getByRole("dialog")).toBeVisible();
   await phone.screenshot({

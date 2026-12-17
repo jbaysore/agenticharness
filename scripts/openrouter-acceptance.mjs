@@ -5,6 +5,7 @@ import { resolve, join } from "node:path";
 import { tmpdir } from "node:os";
 import { createHarness } from "../src/server.mjs";
 import { chooseModel } from "./model-picker-helpers.mjs";
+import { openSidebarMenu } from "./sidebar-helpers.mjs";
 
 await mkdir(".local/screenshots", { recursive: true });
 const directory = await mkdtemp(join(tmpdir(), "harness-openrouter-ui-"));
@@ -116,6 +117,7 @@ try {
   });
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(app.runtime.origin);
+  await openSidebarMenu(page, "Settings");
   await page
     .getByRole("button", { name: /Connections & usage/ })
     .first()
@@ -164,6 +166,7 @@ try {
   await page.screenshot({
     path: ".local/screenshots/openrouter-chat-desktop.png",
   });
+  await openSidebarMenu(page, "Settings");
   await page
     .getByRole("button", { name: /Connections & usage/ })
     .first()
@@ -187,6 +190,7 @@ try {
   await mobile
     .getByRole("button", { name: "Show sidebar", exact: true })
     .click();
+  await openSidebarMenu(mobile, "Settings");
   await mobile
     .getByRole("button", { name: /Connections & usage/ })
     .first()

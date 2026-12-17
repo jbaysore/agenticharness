@@ -3,6 +3,7 @@ import { chromium, expect, devices } from "@playwright/test";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { resolve } from "node:path";
 import { createHarness } from "../src/server.mjs";
+import { openSidebarMenu } from "./sidebar-helpers.mjs";
 
 await mkdir(".local/screenshots", { recursive: true });
 const dataDir = await mkdtemp(resolve(".local/layout-acceptance-"));
@@ -47,6 +48,20 @@ try {
   await page.goto(`${app.runtime.origin}/#pair=${app.auth.pairing()}`);
   await expect(page.locator(".welcome")).toBeVisible();
   const left = page.locator(".sidebar");
+  // Each main-menu row opens its own menu; Back and Escape return to it.
+  const nav = left.getByRole("navigation", { name: "Sidebar menus" });
+  const back = left.getByRole("button", { name: "Back to menu", exact: true });
+  await nav.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(left.getByRole("button", { name: /^Connections & usage/ })).toBeVisible();
+  await expect(back).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(nav.getByRole("button", { name: "Settings", exact: true })).toBeFocused();
+  await expect(left).toBeVisible();
+  await nav.getByRole("button", { name: "Projects", exact: true }).click();
+  await expect(left.getByRole("button", { name: "Add project", exact: true })).toBeVisible();
+  await back.click();
+  await expect(nav).toBeVisible();
+  await openSidebarMenu(page, "Projects");
   const right = page.locator(".work-panel");
   const width = async (locator) =>
     Math.round((await locator.boundingBox()).width);
@@ -113,6 +128,8 @@ try {
   await page.getByRole("button", { name: "Layout check", exact: true }).click();
   await expect(left).toBeVisible();
   await page.reload();
+  // The open menu is remembered.
+  await expect(left.locator(".sidebar-sub-header h2")).toHaveText("Projects");
   await expect.poll(() => width(left)).toBe(316);
   await expect.poll(() => width(right)).toBe(460);
   await page.getByLabel("Collapse sidebar", { exact: true }).click();
@@ -560,17 +577,20 @@ try {
     .getByRole("button", { name: "Pin Layout check", exact: true })
     .click();
   const pinnedGroup = left.getByRole("group", { name: "Pinned chats" });
-  await expect(pinnedGroup).toBeVisible();
-  await expect(
-    pinnedGroup.getByRole("button", { name: "Layout check", exact: true }),
-  ).toBeVisible();
   await expect(projectChats.locator(".chat-open").first()).toHaveText(
     "Layout check",
   );
   await expect(projectChats.locator(".chat-pin")).toBeVisible();
   expect(app.store.conversation(chat.id).pinned_at).toBeTruthy();
+  // Pinned chats are listed on the main menu.
+  await back.click();
+  await expect(pinnedGroup).toBeVisible();
+  await expect(
+    pinnedGroup.getByRole("button", { name: "Layout check", exact: true }),
+  ).toBeVisible();
   await page.reload();
   await expect(pinnedGroup).toBeVisible();
+  await openSidebarMenu(page, "Projects");
   await expect(projectChats.locator(".chat-open").first()).toHaveText(
     "Layout check",
   );
@@ -600,6 +620,7 @@ try {
   await expect(phone.getByLabel("Add a pane beside")).toHaveCount(0);
   await phone.getByLabel("Show sidebar", { exact: true }).click();
   await expect(phone.locator(".sidebar")).toBeVisible();
+  await openSidebarMenu(phone, "Projects");
   await phone
     .getByRole("button", {
       name: "New conversation in Folder action fixture",
@@ -734,7 +755,7 @@ try {
   await expect.poll(() => width(left)).toBe(256);
   expect(errors).toEqual([]);
   console.log(
-    "Layout checks passed: resizing, keyboard bounds, collapse/reopen, persistence, one to three side-by-side chats, a two-by-two grid of four, header drag reordering and cancellation, draft preservation, unused empty chats discarded on close, pin and unpin, responsive layouts, populated-sidebar viewport bounds, storage recovery, and no page errors.",
+    "Layout checks passed: sidebar menus with Back and Escape, remembered menu, resizing, keyboard bounds, collapse/reopen, persistence, one to three side-by-side chats, a two-by-two grid of four, header drag reordering and cancellation, draft preservation, unused empty chats discarded on close, pin and unpin, responsive layouts, populated-sidebar viewport bounds, storage recovery, and no page errors.",
   );
 } finally {
   await browser?.close();

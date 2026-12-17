@@ -77,17 +77,18 @@ import {
   visiblePanes,
 } from "./panes.mjs";
 
-const terminalsKey = "harness.terminals.open.v1";
-const projectsKey = "harness.projects.open.v1";
-const recentsKey = "harness.recents.open.v1";
+const sidebarViewKey = "harness.sidebar-view.v1";
+const SIDEBAR_MENUS = ["projects", "recents", "terminals", "settings"];
 const NO_DIRECTORY = "no-directory";
 const folderOfChat = (chat) =>
   chat?.directoryless ? NO_DIRECTORY : chat?.project_id;
-function loadSectionOpen(key) {
+// The sidebar shows its main menu or one menu opened from it.
+function loadSidebarView() {
   try {
-    return localStorage.getItem(key) !== "false";
+    const saved = localStorage.getItem(sidebarViewKey);
+    return SIDEBAR_MENUS.includes(saved) ? saved : "main";
   } catch {
-    return true;
+    return "main";
   }
 }
 
@@ -132,13 +133,7 @@ function App() {
     [expandedFolders, setExpandedFolders] = useState(loadExpandedFolders),
     [archivedOpen, setArchivedOpen] = useState([]),
     [folderLimits, setFolderLimits] = useState({}),
-    [terminalsOpen, setTerminalsOpen] = useState(() =>
-      loadSectionOpen(terminalsKey),
-    ),
-    [projectsOpen, setProjectsOpen] = useState(() =>
-      loadSectionOpen(projectsKey),
-    ),
-    [recentsOpen, setRecentsOpen] = useState(() => loadSectionOpen(recentsKey)),
+    [sidebarView, setSidebarView] = useState(loadSidebarView),
     [windowVisible, setWindowVisible] = useState(
       () => document.visibilityState === "visible",
     );
@@ -495,25 +490,11 @@ function App() {
   }, [terminalIds.join(","), ready]);
   useEffect(() => {
     try {
-      localStorage.setItem(terminalsKey, String(terminalsOpen));
+      localStorage.setItem(sidebarViewKey, sidebarView);
     } catch {
-      // The section still opens and closes for this visit.
+      // The menus still open and close for this visit.
     }
-  }, [terminalsOpen]);
-  useEffect(() => {
-    try {
-      localStorage.setItem(projectsKey, String(projectsOpen));
-    } catch {
-      // The section still opens and closes for this visit.
-    }
-  }, [projectsOpen]);
-  useEffect(() => {
-    try {
-      localStorage.setItem(recentsKey, String(recentsOpen));
-    } catch {
-      // The section still opens and closes for this visit.
-    }
-  }, [recentsOpen]);
+  }, [sidebarView]);
   useEffect(() => {
     let ignore = false,
       retry;
@@ -1084,6 +1065,54 @@ function App() {
       </>
     );
   };
+  // Moving between sidebar menus puts focus on Back, or back on the row that
+  // opened the menu. Restoring a saved menu on load leaves focus alone.
+  const sidebarRef = useRef(null),
+    sidebarFocus = useRef(null);
+  useEffect(() => {
+    const target = sidebarFocus.current;
+    sidebarFocus.current = null;
+    if (target)
+      sidebarRef.current?.querySelector(`[data-sidebar-focus="${target}"]`)?.focus();
+  }, [sidebarView]);
+  const goSidebar = (next) => {
+    sidebarFocus.current = next === "main" ? sidebarView : "back";
+    setSidebarView(next);
+  };
+  const settingsAttention =
+    usable < state.providers.length ||
+    !!state.automations?.unread ||
+    !!state.failureReports?.due;
+  const navRow = (id, icon, label, meta = "", attention = false) => (
+    <button
+      className="sidebar-action sidebar-nav-row"
+      data-sidebar-focus={id}
+      aria-label={label}
+      onClick={() => goSidebar(id)}
+    >
+      <Icon name={icon} />
+      <span>{label}</span>
+      <span className={"connection-count" + (attention ? " attention" : "")}>
+        {meta}
+      </span>
+      <Icon name="chevron" size={13} />
+    </button>
+  );
+  const subHeader = (title, extra) => (
+    <div className="sidebar-sub-header">
+      <button
+        className="sidebar-back"
+        data-sidebar-focus="back"
+        aria-label="Back to menu"
+        title="Back to menu (Esc)"
+        onClick={() => goSidebar("main")}
+      >
+        <Icon name="back" size={15} />
+      </button>
+      <h2>{title}</h2>
+      {extra}
+    </div>
+  );
   async function newTerminal(beside = false, shell = "powershell") {
     const target = state.projects.find((p) => p.id === selectedProject);
     if (!target) {
@@ -1101,7 +1130,6 @@ function App() {
     setView((v) =>
       openTerminal(v, group.id, group.projectId, beside, limit.current),
     );
-    setTerminalsOpen(true);
     setSelectedProject(group.projectId);
     setSidebar(false);
   }
@@ -1284,6 +1312,14 @@ function App() {
         id="project-sidebar"
         aria-label="Projects and conversations"
         hidden={!sidebarVisible}
+        ref={sidebarRef}
+        onKeyDown={(event) => {
+          // Escape leaves a menu first; on the main menu it closes as before.
+          if (event.key !== "Escape" || sidebarView === "main") return;
+          if (event.target.closest?.("[role=menu], [role=dialog], input, textarea")) return;
+          event.stopPropagation();
+          goSidebar("main");
+        }}
       >
         <div className="brand">
           <button
@@ -1318,54 +1354,211 @@ function App() {
           <Icon name="plus" />
           New conversation
         </button>
-        <div className="new-terminal">
-          <button
-            className="sidebar-action"
-            title="Open a PowerShell terminal in this project. Ctrl-click to open it beside this one."
-            onClick={(e) => action(() => newTerminal(e.ctrlKey || e.metaKey))()}
-          >
-            <Icon name="terminal" />
-            New terminal
-          </button>
-          <ShellMenu
-            label="Choose a shell for a new terminal"
-            className="icon-button"
-            onPick={(shell, e) =>
-              action(() => newTerminal(e.ctrlKey || e.metaKey, shell))()
-            }
-          >
-            <Icon name="chevron" size={13} />
-          </ShellMenu>
-        </div>
-        <button className="sidebar-action" onClick={showMission} title="Mission control (Alt+M)" aria-keyshortcuts="Alt+M">
-          <Icon name="radar" />
-          Mission control
-          {needs > 0 && <span className="mission-badge">{needs}</span>}
-        </button>
-        <button className="sidebar-action" onClick={() => setModal("search")}>
-          <Icon name="search" />
-          Search conversations
-        </button>
-        {groups.length > 0 && (
+        {sidebarView === "main" ? (
           <>
-            <button
-              className="section-label section-toggle"
-              aria-expanded={terminalsOpen}
-              aria-controls="terminal-list"
-              onClick={() => setTerminalsOpen(!terminalsOpen)}
-            >
-              <span>
-                <Icon name="chevron" size={12} />
-                Terminals
-              </span>
-              {!terminalsOpen && <small>{groups.length}</small>}
+            <button className="sidebar-action" onClick={showMission} title="Mission control (Alt+M)" aria-keyshortcuts="Alt+M">
+              <Icon name="radar" />
+              Mission control
+              {needs > 0 && <span className="mission-badge">{needs}</span>}
             </button>
+            <button className="sidebar-action" onClick={() => setModal("search")}>
+              <Icon name="search" />
+              Search conversations
+            </button>
+            <nav className="sidebar-nav" aria-label="Sidebar menus">
+              {navRow("projects", "folder", "Projects", projects.length || "")}
+              {recent.length > 0 && navRow("recents", "chat", "Recents")}
+              {navRow("terminals", "terminal", "Terminals", groups.length || "")}
+              {navRow(
+                "settings",
+                "settings",
+                "Settings",
+                settingsAttention ? "!" : "",
+                settingsAttention,
+              )}
+            </nav>
+            <div className="sidebar-scroll">
+              {active.length > 0 && (
+                <>
+                  <div className="section-label">Active</div>
+                  <div className="active-list" aria-label="Active chats">
+                    {active.map((c) => chatRow(c, projectNameOf(c)))}
+                  </div>
+                </>
+              )}
+              {pinned.length > 0 && (
+                <>
+                  <div className="section-label">Pinned</div>
+                  <div className="active-list" role="group" aria-label="Pinned chats">
+                    {pinned.map((c) => chatRow(c, projectNameOf(c)))}
+                  </div>
+                </>
+              )}
+            </div>
+          </>
+        ) : sidebarView === "projects" ? (
+          <>
+            {subHeader(
+              "Projects",
+              <button
+                className="icon-button"
+                aria-label="Add project"
+                title="Add project"
+                onClick={() => setModal("project")}
+              >
+                <Icon name="plus" size={15} />
+              </button>,
+            )}
+            <div className="project-list sidebar-scroll" id="project-list">
+              {sidebarProjects.map((p) => {
+                const mine = state.conversations.filter(
+                    (c) => folderOfChat(c) === p.id,
+                  ),
+                  archived = sidebarOrder(mine.filter((c) => c.archived_at)),
+                  scheduledChats = sidebarOrder(mine.filter(c => !c.archived_at && c.origin_source === "automation")),
+                  openChats = sidebarOrder(mine.filter((c) => !c.archived_at && c.origin_source !== "automation")),
+                  open = foldersOpen.includes(p.id),
+                  showingArchived = archivedOpen.includes(p.id);
+                const chatLimit = folderLimits[p.id] ?? INITIAL_CHAT_LIMIT,
+                  archiveKey = p.id + ":archived",
+                  archiveLimit = folderLimits[archiveKey] ?? INITIAL_CHAT_LIMIT;
+                return (
+                  <div key={p.id} className="project">
+                    <div
+                      className={
+                        "project-row " +
+                        (p.id === selectedProject ? "selected" : "")
+                      }
+                    >
+                      <button
+                        className="folder-toggle"
+                        aria-label={`${open ? "Collapse" : "Expand"} ${p.name}`}
+                        aria-expanded={open}
+                        aria-controls={`project-${p.id}-chats`}
+                        title={open ? "Collapse folder" : "Expand folder"}
+                        onClick={() =>
+                          setExpandedFolders((saved) =>
+                            changeFolders(saved, selectedProject, p.id, "toggle"),
+                          )
+                        }
+                      >
+                        <Icon name="chevron" size={14} />
+                      </button>
+                      <button
+                        className="project-open"
+                        onClick={() => {
+                          setSelectedProject(p.id);
+                          // Browsing another project never closes a chat that is open.
+                          if (!current.chatId) emptyPane(p.id);
+                          setExpandedFolders((saved) =>
+                            changeFolders(saved, selectedProject, p.id, "expand"),
+                          );
+                          setSidebar(false);
+                        }}
+                      >
+                        <Icon name="folder" />
+                        <span>{p.name}</span>
+                        <small>{mine.length - archived.length}</small>
+                      </button>
+                      <button
+                        className="icon-button folder-new-chat"
+                        aria-label={
+                          p.scratch
+                            ? "New conversation without a directory"
+                            : `New conversation in ${p.name}`
+                        }
+                        title={
+                          p.scratch
+                            ? "New conversation without a directory"
+                            : `New conversation in ${p.name}`
+                        }
+                        onClick={(e) =>
+                          action(() => newChat(e.ctrlKey || e.metaKey, p.id))()
+                        }
+                      >
+                        <Icon name="plus" size={15} />
+                      </button>
+                    </div>
+                    {open && (
+                      <div id={`project-${p.id}-chats`}>
+                        {pagedChats(openChats, p.id, chatLimit)}
+                        {!!scheduledChats.length && <details>
+                          <summary className="archived-toggle">Scheduled ({scheduledChats.length})</summary>
+                          {pagedChats(scheduledChats, p.id + ":scheduled", folderLimits[p.id + ":scheduled"] ?? INITIAL_CHAT_LIMIT)}
+                        </details>}
+                        {archived.length > 0 && (
+                          <button
+                            className="archived-toggle"
+                            aria-expanded={showingArchived}
+                            onClick={() =>
+                              setArchivedOpen((ids) =>
+                                ids.includes(p.id)
+                                  ? ids.filter((id) => id !== p.id)
+                                  : [...ids, p.id],
+                              )
+                            }
+                          >
+                            {showingArchived
+                              ? "Hide archived"
+                              : `Show archived (${archived.length})`}
+                          </button>
+                        )}
+                        {showingArchived &&
+                          pagedChats(archived, archiveKey, archiveLimit)}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              {!projects.length && (
+                <p className="sidebar-hint">
+                  Start a chat without a directory, or add a project folder.
+                </p>
+              )}
+            </div>
+          </>
+        ) : sidebarView === "recents" ? (
+          <>
+            {subHeader("Recents")}
             <div
-              className="active-list"
+              className="recent-list active-list sidebar-scroll"
+              id="recent-list"
+              role="group"
+              aria-label="Recent chats"
+            >
+              {pagedChats(recent, "recents", recentLimit, projectNameOf)}
+              {!recent.length && (
+                <p className="sidebar-hint">No recent conversations.</p>
+              )}
+            </div>
+          </>
+        ) : sidebarView === "terminals" ? (
+          <>
+            {subHeader("Terminals")}
+            <div className="new-terminal">
+              <button
+                className="sidebar-action"
+                title="Open a PowerShell terminal in this project. Ctrl-click to open it beside this one."
+                onClick={(e) => action(() => newTerminal(e.ctrlKey || e.metaKey))()}
+              >
+                <Icon name="terminal" />
+                New terminal
+              </button>
+              <ShellMenu
+                label="Choose a shell for a new terminal"
+                className="icon-button"
+                onPick={(shell, e) =>
+                  action(() => newTerminal(e.ctrlKey || e.metaKey, shell))()
+                }
+              >
+                <Icon name="chevron" size={13} />
+              </ShellMenu>
+            </div>
+            <div
+              className="active-list sidebar-scroll"
               id="terminal-list"
               role="group"
               aria-label="Terminals"
-              hidden={!terminalsOpen}
             >
               {groups.map((t) => (
                 <TerminalRow
@@ -1383,242 +1576,62 @@ function App() {
                   onEnd={() => action(() => endTerminal(t))()}
                 />
               ))}
-            </div>
-          </>
-        )}
-        {active.length > 0 && (
-          <>
-            <div className="section-label">Active</div>
-            <div className="active-list" aria-label="Active chats">
-              {active.map((c) =>
-                chatRow(
-                  c,
-                  state.projects.find((p) => p.id === c.project_id)?.name,
-                ),
+              {!groups.length && (
+                <p className="sidebar-hint">No terminals are open.</p>
               )}
             </div>
           </>
-        )}
-        {pinned.length > 0 && (
+        ) : (
           <>
-            <div className="section-label">Pinned</div>
-            <div className="active-list" role="group" aria-label="Pinned chats">
-              {pinned.map((c) =>
-                chatRow(
-                  c,
-                  state.projects.find((p) => p.id === c.project_id)?.name,
-                ),
-              )}
-            </div>
-          </>
-        )}
-        <div
-          className={
-            "sidebar-lists" + (projectsOpen ? "" : " projects-collapsed")
-          }
-        >
-        <div className="section-label">
-          <button
-            className="section-toggle"
-            aria-expanded={projectsOpen}
-            aria-controls="project-list"
-            title={projectsOpen ? "Collapse projects" : "Expand projects"}
-            onClick={() => setProjectsOpen((open) => !open)}
-          >
-            <span>
-              <Icon name="chevron" size={12} />
-              Projects
-            </span>
-            {!projectsOpen && projects.length > 0 && (
-              <small>{projects.length}</small>
-            )}
-          </button>
-          <button
-            className="icon-button"
-            aria-label="Add project"
-            onClick={() => setModal("project")}
-          >
-            <Icon name="plus" size={15} />
-          </button>
-        </div>
-        <div className="project-list" id="project-list" hidden={!projectsOpen}>
-          {sidebarProjects.map((p) => {
-            const mine = state.conversations.filter(
-                (c) => folderOfChat(c) === p.id,
-              ),
-              archived = sidebarOrder(mine.filter((c) => c.archived_at)),
-              scheduledChats = sidebarOrder(mine.filter(c => !c.archived_at && c.origin_source === "automation")),
-              openChats = sidebarOrder(mine.filter((c) => !c.archived_at && c.origin_source !== "automation")),
-              open = foldersOpen.includes(p.id),
-              showingArchived = archivedOpen.includes(p.id);
-            const chatLimit = folderLimits[p.id] ?? INITIAL_CHAT_LIMIT,
-              archiveKey = p.id + ":archived",
-              archiveLimit = folderLimits[archiveKey] ?? INITIAL_CHAT_LIMIT;
-            return (
-              <div key={p.id} className="project">
-                <div
-                  className={
-                    "project-row " +
-                    (p.id === selectedProject ? "selected" : "")
-                  }
-                >
-                  <button
-                    className="folder-toggle"
-                    aria-label={`${open ? "Collapse" : "Expand"} ${p.name}`}
-                    aria-expanded={open}
-                    aria-controls={`project-${p.id}-chats`}
-                    title={open ? "Collapse folder" : "Expand folder"}
-                    onClick={() =>
-                      setExpandedFolders((saved) =>
-                        changeFolders(saved, selectedProject, p.id, "toggle"),
-                      )
-                    }
-                  >
-                    <Icon name="chevron" size={14} />
-                  </button>
-                  <button
-                    className="project-open"
-                    onClick={() => {
-                      setSelectedProject(p.id);
-                      // Browsing another project never closes a chat that is open.
-                      if (!current.chatId) emptyPane(p.id);
-                      setExpandedFolders((saved) =>
-                        changeFolders(saved, selectedProject, p.id, "expand"),
-                      );
-                      setSidebar(false);
-                    }}
-                  >
-                    <Icon name="folder" />
-                    <span>{p.name}</span>
-                    <small>{mine.length - archived.length}</small>
-                  </button>
-                  <button
-                    className="icon-button folder-new-chat"
-                    aria-label={
-                      p.scratch
-                        ? "New conversation without a directory"
-                        : `New conversation in ${p.name}`
-                    }
-                    title={
-                      p.scratch
-                        ? "New conversation without a directory"
-                        : `New conversation in ${p.name}`
-                    }
-                    onClick={(e) =>
-                      action(() => newChat(e.ctrlKey || e.metaKey, p.id))()
-                    }
-                  >
-                    <Icon name="plus" size={15} />
-                  </button>
-                </div>
-                {open && (
-                  <div id={`project-${p.id}-chats`}>
-                    {pagedChats(openChats, p.id, chatLimit)}
-                    {!!scheduledChats.length && <details>
-                      <summary className="archived-toggle">Scheduled ({scheduledChats.length})</summary>
-                      {pagedChats(scheduledChats, p.id + ":scheduled", folderLimits[p.id + ":scheduled"] ?? INITIAL_CHAT_LIMIT)}
-                    </details>}
-                    {archived.length > 0 && (
-                      <button
-                        className="archived-toggle"
-                        aria-expanded={showingArchived}
-                        onClick={() =>
-                          setArchivedOpen((ids) =>
-                            ids.includes(p.id)
-                              ? ids.filter((id) => id !== p.id)
-                              : [...ids, p.id],
-                          )
-                        }
-                      >
-                        {showingArchived
-                          ? "Hide archived"
-                          : `Show archived (${archived.length})`}
-                      </button>
-                    )}
-                    {showingArchived &&
-                      pagedChats(archived, archiveKey, archiveLimit)}
-                  </div>
+            {subHeader("Settings")}
+            <div className="sidebar-scroll" role="group" aria-label="Settings">
+              <button
+                className="sidebar-action"
+                onClick={() => openConnections()}
+              >
+                <Icon name="settings" />
+                <span>Connections & usage</span>
+                {/* Only worth a look when an agent can't work. */}
+                {usable < state.providers.length && (
+                  <span className="connection-count attention">
+                    {usable}/{state.providers.length}
+                  </span>
                 )}
-              </div>
-            );
-          })}
-          {!projects.length && (
-            <p className="sidebar-hint">
-              Start a chat without a directory, or add a project folder.
-            </p>
-          )}
-        </div>
-        {recent.length > 0 && (
-          <>
-            <button
-              className="section-label section-toggle"
-              aria-expanded={recentsOpen}
-              aria-controls="recent-list"
-              title={recentsOpen ? "Collapse recents" : "Expand recents"}
-              onClick={() => setRecentsOpen((open) => !open)}
-            >
-              <span>
-                <Icon name="chevron" size={12} />
-                Recents
-              </span>
-              {!recentsOpen && <small>{recent.length}</small>}
-            </button>
-            <div
-              className="recent-list active-list"
-              id="recent-list"
-              role="group"
-              aria-label="Recent chats"
-              hidden={!recentsOpen}
-            >
-              {pagedChats(recent, "recents", recentLimit, projectNameOf)}
+              </button>
+              <button className="sidebar-action" onClick={() => setModal("rules")}>
+                <Icon name="rules" />
+                <span>Agent rules</span>
+              </button>
+              <button className="sidebar-action" onClick={() => setModal("skills")}>
+                <Icon name="skill" />
+                <span>Skills</span>
+                <span className="connection-count">
+                  {state.skills?.length ? state.skills.length : ""}
+                </span>
+              </button>
+              <button className="sidebar-action" onClick={() => {setAutomationDraft(null);setModal("automations")}}>
+                <Icon name="clock" />
+                <span>Automations</span>
+                <span className="connection-count">{state.automations?.unread || (state.automations?.enabled === false ? "Paused" : "")}</span>
+              </button>
+              <button className="sidebar-action" onClick={() => {setReportId(null);setModal("reports")}}>
+                <Icon name="activity" />
+                <span>Failure reports</span>
+                <span className="connection-count">
+                  {state.failureReports?.due ? "Due" : ""}
+                </span>
+              </button>
             </div>
           </>
         )}
-        </div>
-        <div className="sidebar-bottom">
-          <button
-            className="sidebar-action"
-            onClick={() => openConnections()}
-          >
-            <Icon name="settings" />
-            <span>Connections & usage</span>
-            {/* Only worth a look when an agent can't work. */}
-            {usable < state.providers.length && (
-              <span className="connection-count attention">
-                {usable}/{state.providers.length}
-              </span>
-            )}
-          </button>
-          <button className="sidebar-action" onClick={() => setModal("rules")}>
-            <Icon name="rules" />
-            <span>Agent rules</span>
-          </button>
-          <button className="sidebar-action" onClick={() => setModal("skills")}>
-            <Icon name="skill" />
-            <span>Skills</span>
-            <span className="connection-count">
-              {state.skills?.length ? state.skills.length : ""}
-            </span>
-          </button>
-          <button className="sidebar-action" onClick={() => {setAutomationDraft(null);setModal("automations")}}>
-            <Icon name="clock" />
-            <span>Automations</span>
-            <span className="connection-count">{state.automations?.unread || (state.automations?.enabled === false ? "Paused" : "")}</span>
-          </button>
-          <button className="sidebar-action" onClick={() => {setReportId(null);setModal("reports")}}>
-            <Icon name="activity" />
-            <span>Failure reports</span>
-            <span className="connection-count">
-              {state.failureReports?.due ? "Due" : ""}
-            </span>
-          </button>
-          {!online && (
+        {!online && (
+          <div className="sidebar-bottom">
             <div className="host-status">
               <span className="status-dot offline" />
               <span>Reconnecting to your PC…</span>
             </div>
-          )}
-        </div>
+          </div>
+        )}
         <ResizeHandle
           side="left"
           controls="project-sidebar"

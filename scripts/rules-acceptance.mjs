@@ -7,6 +7,7 @@ import { chromium, expect } from "@playwright/test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { openSidebarMenu } from "./sidebar-helpers.mjs";
 
 const dir = await mkdtemp(join(tmpdir(), "harness-rules-"));
 const app = await createHarness({
@@ -55,6 +56,7 @@ try {
     consult = dialog.getByLabel("Ask the other provider for a second opinion"),
     close = () => dialog.getByLabel("Close dialog").click();
 
+  await openSidebarMenu(page, "Settings");
   await rulesButton.click();
   await expect(
     dialog.getByRole("heading", { name: "Hand off work to a cheaper model" }),
@@ -67,6 +69,7 @@ try {
 
   // The choices survive a reload.
   await page.reload();
+  await openSidebarMenu(page, "Settings");
   await rulesButton.click();
   await expect(instructions).toHaveValue("Keep answers short.");
   await expect(consult).toBeChecked();

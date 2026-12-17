@@ -4,6 +4,7 @@ import { mkdir, mkdtemp } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { createHarness } from "../src/server.mjs";
 import { planRevisionRequest } from "../src/core/plans.mjs";
+import { openSidebarMenu } from "./sidebar-helpers.mjs";
 
 await mkdir(".local/screenshots", { recursive: true });
 const dataDir = await mkdtemp(resolve(".local/interface-"));
@@ -427,6 +428,7 @@ try {
   }
   await page.reload();
   const sidebar = page.getByLabel("Projects and conversations");
+  await openSidebarMenu(page, "Projects");
   await sidebar.getByLabel("Expand Pagination A", { exact: true }).click();
   await sidebar.getByLabel("Expand Pagination B", { exact: true }).click();
   const listA = page.locator(`#project-${a.id}-chats`),

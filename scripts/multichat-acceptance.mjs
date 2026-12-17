@@ -6,6 +6,7 @@ import { chromium, expect } from "@playwright/test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { openSidebarMenu, showSidebarMain } from "./sidebar-helpers.mjs";
 
 const dir = await mkdtemp(join(tmpdir(), "harness-multichat-")),
   otherDir = await mkdtemp(join(tmpdir(), "harness-multichat-other-")),
@@ -105,6 +106,7 @@ try {
     pane = (title) => page.locator(`.chat-pane[aria-label="${title}"]`),
     composer = (title) => pane(title).getByLabel("Message your coding agent"),
     row = (name) => projectList.getByRole("button", { name, exact: true });
+  await openSidebarMenu(page, "Projects");
   await sidebar.getByRole("button", { name: /^Main project/ }).click();
 
   // Two chats side by side, each with its own draft, model and turn.
@@ -148,6 +150,8 @@ try {
     "Transport fixture · No inference fixture-b",
   );
   expect(store.conversation(beta.id).model).toBe("fixture-b");
+  // Active chats are listed on the sidebar main menu.
+  await showSidebarMain(page);
   await expect(activeList.locator(".chat-row")).toHaveCount(2);
   await expect(
     activeList.getByRole("img", { name: "Alpha: Working" }),
@@ -219,6 +223,7 @@ try {
   await composer("Alpha").fill("alpha draft");
   await pane("Alpha").getByLabel("Close pane").click();
   await expect(panes).toHaveCount(2);
+  await openSidebarMenu(page, "Projects");
   await row("Alpha").click({ modifiers: ["Control"] });
   await expect(composer("Alpha")).toHaveValue("alpha draft");
 

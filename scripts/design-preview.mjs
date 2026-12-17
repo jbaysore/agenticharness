@@ -4,6 +4,7 @@ import { chromium, devices } from "@playwright/test";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { resolve } from "node:path";
 import { createHarness } from "../src/server.mjs";
+import { openSidebarMenu } from "./sidebar-helpers.mjs";
 
 const out = ".local/screenshots";
 await mkdir(out, { recursive: true });
@@ -178,8 +179,10 @@ try {
   await shoot("work-log", `/?chat=${claude.id}`, { viewport: { width: 1440, height: 900 } }, (page) =>
     page.getByRole("button", { name: "Work", exact: true }).click(),
   );
-  await shoot("connections", `/?chat=${codex.id}`, { viewport: { width: 1440, height: 900 } }, (page) =>
-    page.getByRole("button", { name: /^Connections & usage/ }).click(),
+  await shoot("connections", `/?chat=${codex.id}`, { viewport: { width: 1440, height: 900 } }, async (page) => {
+    await openSidebarMenu(page, "Settings");
+    await page.getByRole("button", { name: /^Connections & usage/ }).click();
+  },
   );
   await shoot("phone", `/?chat=${claude.id}`, { ...devices["iPhone 13"], defaultBrowserType: undefined });
 } finally {

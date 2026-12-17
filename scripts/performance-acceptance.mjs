@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { chromium, expect } from "@playwright/test";
 import { createHarness } from "../src/server.mjs";
+import { openSidebarMenu } from "./sidebar-helpers.mjs";
 
 await mkdir(".local", { recursive: true });
 const dir = await mkdtemp(resolve(".local/performance-"));
@@ -152,6 +153,7 @@ try {
     });
     await page.goto(`${app.runtime.origin}/?chat=${chats[0].id}`);
     await expect(page.getByText("Last message of archive 0")).toBeVisible();
+    await openSidebarMenu(page, "Projects");
     const switchTo = async (index) => {
       const start = performance.now();
       await page

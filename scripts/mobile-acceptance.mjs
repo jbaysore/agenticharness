@@ -3,6 +3,7 @@ import { chromium, devices, expect } from "@playwright/test";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { resolve } from "node:path";
 import { createHarness } from "../src/server.mjs";
+import { openSidebarMenu, showSidebarMain } from "./sidebar-helpers.mjs";
 
 await mkdir(".local/screenshots", { recursive: true });
 const app = await createHarness({
@@ -151,7 +152,9 @@ try {
     await page.getByLabel("Close dialog").click();
     await page.getByLabel("Show sidebar", { exact: true }).click();
     await screenshot(`sidebar-${viewport.width}`);
-    for (const name of ["Agent rules", "Skills", "Search conversations"]) {
+    await showSidebarMain(page);
+    for (const name of ["Search conversations", "Agent rules", "Skills"]) {
+      if (name === "Agent rules") await openSidebarMenu(page, "Settings");
       await page.getByRole("button", { name, exact: true }).click();
       await fits(".modal");
       await screenshot(
@@ -229,6 +232,7 @@ try {
   await page.getByLabel("Close work panel").click();
   await page.getByLabel("Show sidebar", { exact: true }).click();
   await visibleBounds(".sidebar");
+  await openSidebarMenu(page, "Settings");
   await page.getByRole("button", { name: "Skills", exact: true }).click();
   await visibleBounds(".modal");
   await screenshot("keyboard-dialog");
