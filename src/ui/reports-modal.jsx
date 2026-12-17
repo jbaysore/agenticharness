@@ -61,7 +61,7 @@ function Preview({ report, worker, busy, onRun }) {
       {!report.result && (
         <>
           <p>
-            One pass on {worker.available ? worker.name : "a low-cost worker"}{" "}
+            One pass on {worker.available ? worker.name : "the Auto-review agent"}{" "}
             would read about {count(preview.material.tokens)} tokens:{" "}
             {count(preview.material.included.length)} signatures
             {preview.material.left
@@ -197,7 +197,7 @@ export function ReportsModal({ initialId, onOpenChat, onChanged, onClose }) {
         The host reads chat history for moments where an agent probably went
         wrong: denials, failed or repeated commands and checks, your corrections
         and stops, and interrupted turns or Goals. That reading costs no usage.
-        One pass on a low-cost worker then groups them into causes with a
+        One pass on the Auto-review agent then groups them into causes with a
         proposed fix for each, and you can run it manually or schedule it in Automations. A report
         changes nothing by itself.
       </p>

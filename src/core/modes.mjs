@@ -128,8 +128,6 @@ const ASK_HOST_TOOLS = new Set([
   "suggest_mode",
   "ask_user",
   "consult",
-  "delegate_read",
-  "delegate_locate",
   "watch_github_ci",
   "watch_pull_request",
   "watch_file",

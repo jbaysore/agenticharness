@@ -43,7 +43,7 @@ lethal-trifecta and credential scoping (not needed now).
 **Failure reports** in the sidebar (see docs/OPERATIONS.md). The host mines
 history with no model calls for denials, failed and repeated commands, failed
 lands, stops, likely corrections, failed or interrupted turns and Goals paused
-more than once, then one pass on the delegation worker (at most about 90k
+more than once, then one pass on the Auto-review agent (at most about 90k
 tokens, shown first) groups them into causes with a proposed fix. The first
 report covers all history, later ones what came after the last; due every 30
 days, run manually or through Automations. A host pass over all history on 2026-12-16
@@ -65,7 +65,7 @@ Paste [skill-writer](../skills/skill-writer/skill-text.txt) into the Skills
 modal as `skill-writer`. Use `/skill-writer` to create or revise a Harness
 skill. It asks up to three questions only when needed and tests the draft
 with one simulated subagent scenario by default. It reviews locally when
-delegation is unavailable and revises failures without an automatic retest.
+subagents are unavailable and revises failures without an automatic retest.
 
 ### 3. Gardening skills
 
@@ -157,11 +157,11 @@ Shipped:
   from 24.0K to 9.9K characters. A probe turn found and called a deferred
   tool.
 
-Kept by the owner's choice: the delegation cost rule (never called so far)
-and Claude Code's bundled-skill listing (about 2.5K tokens). Not done: giving
+Kept by the owner's choice: Claude Code's bundled-skill listing (about 2.5K tokens). Not done: giving
 Automations chats a smaller tool set. After the Codex deferral it would save
 only a few names, and a changed set replaces a Codex thread when a scheduled
-chat resumes.
+chat resumes. The delegation cost rule, called once in two months, was removed
+on 2026-12-17.
 
 ## Explore
 

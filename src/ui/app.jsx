@@ -1557,9 +1557,6 @@ function App() {
           <button className="sidebar-action" onClick={() => setModal("rules")}>
             <Icon name="rules" />
             <span>Agent rules</span>
-            <span className="connection-count">
-              {state.rules?.delegate.enabled ? "On" : ""}
-            </span>
           </button>
           <button className="sidebar-action" onClick={() => setModal("skills")}>
             <Icon name="skill" />
@@ -2006,7 +2003,6 @@ function App() {
         <RulesModal
           rules={state.rules}
           providers={state.providers}
-          delegation={state.delegation ?? {}}
           onSaved={refresh}
           onClose={() => setModal(null)}
         />

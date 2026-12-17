@@ -163,7 +163,6 @@ function Editor({ v, set, state, worker }) {
     if (patch.access && patch.access !== "apply") {
       patch.goal = false;
       patch.followUp = false;
-      patch.delegate = false;
     }
     if (patch.provider) {
       patch.model =
@@ -317,13 +316,6 @@ function Editor({ v, set, state, worker }) {
                     "Allow one timer or CI follow-up",
                     "checkbox",
                   ],
-                v.access === "apply" &&
-                  v.projectId &&
-                  !v.prompt.includes("/garden-") && [
-                    "delegate",
-                    "Allow configured worker delegation",
-                    "checkbox",
-                  ],
               ])}
               <p className="muted small">
                 Up to {weekly.toLocaleString()} scheduled{" "}
@@ -337,7 +329,6 @@ function Editor({ v, set, state, worker }) {
                 {v.goal ? "A Goal may make many requests before timeout." : ""}{" "}
                 {v.followUp &&
                   "A follow-up uses another start and may reload a cold session. "}
-                {v.delegate && "Worker calls use additional included usage. "}
                 Problems always ping.
               </p>
             </>

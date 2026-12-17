@@ -111,7 +111,8 @@ across reload after both a lost response and an unreceived request.
   `npm test` also checks host-restart persistence and rejects scope changes to an
   existing conversation through both the API and storage layer.
 - `node scripts/rules-acceptance.mjs`: real Edge/HTTP with an explicitly simulated
-  provider and worker; the Agent rules screen, a delegated search and each fallback.
+  provider; the Agent rules screen keeps instructions and the consult rule, and a
+  chat is offered no hand-off tools.
 
 ## Several chats at once — 2026-10-09
 
@@ -137,6 +138,8 @@ passing before this work, once models were left unset by default and Cursor Auto
 was removed from the picker. Both now choose a model the picker offers.
 
 ## Agent rules — 2026-10-09
+
+Worker delegation was removed on 2026-12-17; this section is kept as a record.
 
 Everything here used simulated chat providers and simulated workers. No worker
 has run against a real provider, so none of this is evidence that a real agent

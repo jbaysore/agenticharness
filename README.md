@@ -58,12 +58,9 @@ not yet with real providers running at once.
 Questions can offer one choice or several independent choices, with an Other
 response available in either case. All three agents can ask these through the
 shared Harness question tool.
-**Agent rules** holds standing instructions for every agent and can hand
-eight kinds of work (reading, extracting, sorting, summarising, locating, a
-single-file edit, running a command, drafting a commit message) to a cheaper
-worker model on Claude Code or Codex. Harness works out each time whether the
-hand-off is cheaper and falls back when the worker's provider is out of usage;
-this too has only been checked with simulated providers.
+**Agent rules** holds standing instructions for every agent, the reviewing
+agents, and whether Claude and Codex may consult each other. Agents start their
+own subagents only when you ask for them, and otherwise ask first.
 **Skills** are named instructions you write in the app. A message invokes one
 with its slash command, and that message includes the full text for Codex,
 Claude Code and Cursor.
@@ -132,7 +129,7 @@ before every request; paid models, router aliases, cross-model fallback and
 paid plugins are disabled.
 The API key is encrypted with Windows DPAPI outside the history database.
 OpenRouter supports Default, Ask and Plan with Harness-owned transcripts and
-permission-controlled tools. Goal, automatic worker delegation and use as an
+permission-controlled tools. Goal, native subagents and use as an
 automatic reviewer are unavailable. See [OpenRouter setup](docs/OPERATIONS.md#openrouter).
 
 - Codex must report ChatGPT login, included usage available and no paid credits.

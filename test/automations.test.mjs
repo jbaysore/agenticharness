@@ -201,9 +201,10 @@ test("a due report keeps its preview through a limit and groups once on reset", 
   });
   store.setRun(r.id, "completed");
   store.setting("agent-rules", {
-    delegate: {
-      enabled: false,
-      workers: [{ provider: "codex", model: "fixture", effort: null }],
+    review: {
+      primaryProvider: "codex",
+      fallbackEnabled: false,
+      codex: { model: "fixture" },
     },
   });
   let calls = 0;

@@ -1,12 +1,9 @@
 // Runs the host starts on a chat's behalf, on a model the user chose. A worker
 // never joins the chat's native session; it gets one task and answers in text.
 //   inline: answers from material given in the task, with no tools
-//   search: may search, list and read files in the project
-//   edit:   may read the project and change exactly one named file
 //   review: returns a decision from supplied context, with execution disabled
 //   plan-review: advises the user on one plan, with read-only file tools
 //   consult: a second opinion for a chat, reading the project as it needs
-import { resolve } from "node:path";
 import { z } from "zod";
 import { createSdkMcpServer, tool, query } from "@anthropic-ai/claude-agent-sdk";
 import { AsyncQueue } from "../core/queue.mjs";
@@ -33,9 +30,6 @@ export const workerPrompts = {
   consult: CONSULT_PROMPT,
   inline:
     "You answer one request from another coding agent using only the material in the message. Do not use tools. Quote file content verbatim with its line numbers; never paraphrase code or invent lines. Include whole logical blocks rather than fragments. If the material does not contain the answer, say so plainly. Do not ask questions.",
-  search:
-    "You are a read-only repository worker for another coding agent. Use only tools that search, list and read files. Never create, change or delete files, run builds or tests, or use the network. Answer the task directly and briefly: give file paths with line numbers and short excerpts that support the answer. If you cannot find something, say what you searched. Do not ask questions.",
-  edit: "You make one change to one file for another coding agent. Read the file, apply exactly the requested change with your editing tool, and change nothing else in that file or any other. Do not run commands. Reply with one sentence saying what you changed, or why you could not.",
 };
 
 // The provider cannot run included-usage work right now. The caller falls back
@@ -43,25 +37,7 @@ export const workerPrompts = {
 export class WorkerUnavailable extends Error {
   unavailable = true;
 }
-const cancelled = () => new Error("The delegated task was cancelled");
-const samePath = (cwd, a, b) =>
-  typeof a === "string" &&
-  resolve(cwd, a).toLowerCase() === resolve(cwd, b).toLowerCase();
-
-// An edit worker may change the one file it was given and nothing else.
-export function allowsClaudeTool(name, input, cwd, editPath) {
-  return (
-    !!editPath && name === "Edit" && samePath(cwd, input?.file_path, editPath)
-  );
-}
-export function allowsCodexChange(changes, cwd, editPath) {
-  return (
-    !!editPath &&
-    Array.isArray(changes) &&
-    changes.length > 0 &&
-    changes.every((change) => samePath(cwd, change.path, editPath))
-  );
-}
+const cancelled = () => new Error("The worker's task was cancelled");
 
 // Both consultants use the same bounded repository tools, with no native
 // shell or filesystem access. Count calls even when they arrive in parallel.
@@ -85,7 +61,7 @@ function claudeConsultServer(read) {
 }
 
 export async function runClaudeWorker(
-  { cwd, model, effort, task, signal, mode = "search", editPath, project = { path: cwd } },
+  { cwd, model, effort, task, signal, mode = "inline", project = { path: cwd } },
   {
     queryFn = query,
     readAuth = claudeAuth,
@@ -108,15 +84,13 @@ export async function runClaudeWorker(
         ...options,
         model,
         effort: effort || undefined,
-        // A short prompt of its own keeps a hand-off's fixed cost small.
+        // A short prompt of its own keeps the worker's fixed cost small.
         systemPrompt: workerPrompts[mode],
         tools: {
           review: [],
           "plan-review": readTools,
           inline: [],
-          search: ["Read", "Grep", "Glob"],
           consult: [],
-          edit: ["Read", "Edit"],
         }[mode],
         includePartialMessages: false,
         persistSession: false,
@@ -140,19 +114,11 @@ export async function runClaudeWorker(
           settings: { ...options.settings, disableAllHooks: true },
         }),
         canUseTool: async (name, args) =>
-          (mode === "edit" && allowsClaudeTool(name, args, cwd, editPath)) ||
           (reviewing && name === "StructuredOutput") ||
           (mode === "consult" && consultTools.includes(name)) ||
-          (["search", "plan-review"].includes(mode) &&
-            readTools.includes(name))
+          (mode === "plan-review" && readTools.includes(name))
             ? { behavior: "allow", updatedInput: args }
-            : {
-                behavior: "deny",
-                message:
-                  mode === "edit"
-                    ? "This worker may only edit the one file it was given."
-                    : "This worker is read-only.",
-              },
+            : { behavior: "deny", message: "This worker is read-only." },
       },
     });
   let quotaTimer,
@@ -254,7 +220,7 @@ export async function runClaudeWorker(
 }
 
 export async function runCodexWorker(
-  { cwd, model, effort, task, signal, mode = "search", editPath, project = { path: cwd } },
+  { cwd, model, effort, task, signal, mode = "inline", project = { path: cwd } },
   { open = openCodex } = {},
 ) {
   const reviewing = ["review", "plan-review"].includes(mode),
@@ -273,7 +239,6 @@ export async function runCodexWorker(
     rejectDone,
     quotaTimer,
     checkingQuota = false;
-  const proposed = new Map();
   const done = new Promise((resolve, reject) => {
     resolveDone = resolve;
     rejectDone = reject;
@@ -290,8 +255,8 @@ export async function runCodexWorker(
   rpc.on("closed", (error) => {
     if (!finished) rejectDone(error ?? cancelled());
   });
-  // The only approval a worker is ever given is an edit worker's change to
-  // its one file. Commands and every other request are refused.
+  // A worker is never given an approval: commands, file changes and every
+  // other request are refused.
   rpc.on("request", async (message) => {
     if (rpc.closed) return;
     if (canRead && message.method === "item/tool/call") {
@@ -313,15 +278,7 @@ export async function runCodexWorker(
       }
       return;
     }
-    if (message.method === "item/fileChange/requestApproval")
-      rpc.respond(message.id, {
-        decision:
-          mode === "edit" &&
-          allowsCodexChange(proposed.get(message.params?.itemId), cwd, editPath)
-            ? "accept"
-            : "decline",
-      });
-    else if (/requestApproval$/.test(message.method))
+    if (/requestApproval$/.test(message.method))
       rpc.respond(message.id, { decision: "decline" });
     else rpc.reject(message.id);
   });
@@ -347,8 +304,6 @@ export async function runCodexWorker(
       return;
     }
     if (method === "turn/started") turnId = p.turn.id;
-    if (method === "item/started" && p.item?.type === "fileChange")
-      proposed.set(p.item.id, p.item.changes);
     if (method === "item/completed" && p.item?.type === "agentMessage")
       text = p.item.text;
     if (method === "thread/tokenUsage/updated" && p.tokenUsage?.total)
@@ -376,10 +331,9 @@ export async function runCodexWorker(
       model,
       modelProvider: "openai",
       serviceTier: "default",
-      // An edit worker asks before every change, so the host can refuse any
-      // that is not to its one file. The others cannot write at all.
-      approvalPolicy: mode === "edit" ? "untrusted" : "never",
-      sandbox: mode === "edit" ? "workspace-write" : "read-only",
+      // Workers cannot write at all.
+      approvalPolicy: "never",
+      sandbox: "read-only",
       developerInstructions: workerPrompts[mode],
       config: {
         model_provider: "openai",

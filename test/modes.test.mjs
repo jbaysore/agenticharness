@@ -542,11 +542,7 @@ test("ask mode allows read tools and refuses anything that can change the projec
   const names = [
     "history_search",
     "rename_chat",
-    "delegate_read",
-    "delegate_locate",
-    "delegate_edit",
-    "delegate_run",
-    "delegate_draft",
+    "consult",
     "land_changes",
     "run_command",
     "restart_harness",
@@ -557,8 +553,7 @@ test("ask mode allows read tools and refuses anything that can change the projec
   assert.deepEqual(names.filter(askHostAllowed), [
     "history_search",
     "rename_chat",
-    "delegate_read",
-    "delegate_locate",
+    "consult",
   ]);
 });
 

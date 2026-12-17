@@ -3697,35 +3697,6 @@ button:has(> .tab-dot) {
 .rule-status.blocked {
   color: var(--text);
 }
-.rule-actions {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 7px 16px;
-  margin: 16px 0 0;
-  padding: 12px 14px;
-  border: 1px solid var(--line-strong);
-  border-radius: 7px;
-}
-.rule-actions legend {
-  padding: 0 6px;
-  font-size: 12px;
-  color: var(--text-2);
-}
-.rule-actions label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  font-size: 12px;
-  cursor: pointer;
-}
-.rule-actions input {
-  display: inline-block;
-  width: auto;
-  margin: 0;
-  padding: 0;
-  accent-color: var(--accent);
-}
 .rule-route {
   margin: 16px 0 10px;
   padding: 10px 12px;
@@ -4577,8 +4548,7 @@ button:has(> .tab-dot) {
   .approval-buttons {
     flex-wrap: wrap;
   }
-  .rule-worker,
-  .rule-actions {
+  .rule-worker {
     grid-template-columns: minmax(0, 1fr);
   }
   .rule-worker > label {

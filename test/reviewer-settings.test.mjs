@@ -67,7 +67,7 @@ const selection = {
   },
 };
 
-test("reviewer choices and effort override changing catalog defaults without changing delegation", () => {
+test("reviewer choices and effort override changing catalog defaults without changing consult", () => {
   const store = new Store(":memory:"),
     catalog = providers();
   try {
@@ -77,7 +77,7 @@ test("reviewer choices and effort override changing catalog defaults without cha
       catalog,
     );
     assert.deepEqual(saved.review, selection);
-    assert.equal(saved.delegate.enabled, false);
+    assert.equal(saved.consult.enabled, false);
     assert.deepEqual(cursorReviewer(catalog, saved.review.codex), {
       provider: "codex",
       model: "pinned",
@@ -188,17 +188,14 @@ test("legacy reviewer models migrate to separate plan choices and preserve their
   assert.deepEqual(reviewProviders(selection, "plan", "codex"), ["codex"]);
 });
 
-test("saving only reviewers preserves instructions and an unavailable delegated worker", () => {
+test("saving only reviewers preserves instructions and consult", () => {
   const store = new Store(":memory:");
   try {
     const rules = saveRules(
       store,
       {
         instructions: "Keep my standing rules",
-        delegate: {
-          enabled: true,
-          workers: [{ provider: "codex", model: "pinned" }],
-        },
+        consult: { enabled: true },
       },
       providers(),
     );
@@ -210,7 +207,7 @@ test("saving only reviewers preserves instructions and an unavailable delegated 
       catalog,
     );
     assert.equal(saved.instructions, rules.instructions);
-    assert.deepEqual(saved.delegate, rules.delegate);
+    assert.deepEqual(saved.consult, rules.consult);
     assert.equal(saved.review.primaryProvider, "claude");
     assert.deepEqual(saved.review.plan.claude, selection.claude);
     saveReviewSettings(store, { claude: null }, catalog);
@@ -233,10 +230,7 @@ test("reviewer choices save through the API and survive a host restart", async (
       app.store,
       {
         instructions: "Preserve these",
-        delegate: {
-          enabled: true,
-          workers: [{ provider: "codex", model: "pinned" }],
-        },
+        consult: { enabled: true },
       },
       providers(),
     );
@@ -254,8 +248,7 @@ test("reviewer choices save through the API and survive a host restart", async (
     );
     assert.deepEqual(state.rules.review, selection);
     assert.equal(state.rules.instructions, "Preserve these");
-    assert.equal(state.rules.delegate.enabled, true);
-    assert.equal(state.rules.delegate.workers[0].model, "pinned");
+    assert.equal(state.rules.consult.enabled, true);
   } finally {
     await app.close();
     await rm(dir, { recursive: true, force: true });

@@ -54,8 +54,6 @@ import { APP_VERSION } from "./core/version.mjs";
 import { SelfRestart } from "./core/self-restart.mjs";
 import { importLocalHistory } from "./core/import-history.mjs";
 import {
-  delegationStats,
-  describeRules,
   readRules,
   saveReviewSettings,
   saveRules,
@@ -516,8 +514,7 @@ export async function createHarness({
             terminals: terminals.list({ output: false }),
             remoteOrigin: publicOrigin,
             version: APP_VERSION,
-            rules: describeRules(readRules(store), controller.providers),
-            delegation: delegationStats(store),
+            rules: readRules(store),
             skills: listSkills(store),
             failureReports: controller.failureReports.summary(),
             automations: controller.automations.summary(),
@@ -539,7 +536,7 @@ export async function createHarness({
               ? saveReviewSettings(store, input.review, controller.providers)
               : saveRules(store, input, controller.providers);
           controller.event(null, null, "rules", {});
-          return json(res, 200, describeRules(rules, controller.providers));
+          return json(res, 200, rules);
         }
         if (path === "/api/automations") {
           if (method === "GET") return json(res, 200, controller.automations.snapshot());

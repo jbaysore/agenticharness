@@ -6,10 +6,7 @@ import {
   WORKER_PROVIDERS,
   workerAvailability,
   workerKey,
-  workerName,
 } from "../core/rules.mjs";
-import { ACTIONS, ACTION_NAMES } from "../core/delegation.mjs";
-import { PRICES_AS_OF, priceOf } from "../core/prices.mjs";
 import {
   cursorReviewer,
   reviewerModel,
@@ -17,46 +14,12 @@ import {
   reviewSettings,
 } from "../core/review-policy.mjs";
 
-// A worker can take work only if its provider can run and its price is known.
-const standing = (worker, providers) => {
-  const status = workerAvailability(worker, providers);
-  return status.available && !priceOf(providers, worker)
-    ? {
-        available: false,
-        reason:
-          "No list price is known for this model, so its cost cannot be compared and it is never used.",
-      }
-    : status;
-};
-
 const parse = (value) => {
   const cut = value.indexOf("|");
   return cut < 0
     ? null
     : { provider: value.slice(0, cut), model: value.slice(cut + 1) };
 };
-const tokens = (n) => n.toLocaleString("en-US");
-
-// Where a search would go right now, given which providers can run.
-export function delegationRoute(enabled, workers, providers) {
-  if (!workers.length) return "Choose a worker model to turn this on.";
-  if (!enabled) return "Off. Each chat does its own work.";
-  const [primary, fallback] = workers.map((worker) => ({
-    name: workerName(worker, providers),
-    ...standing(worker, providers),
-  }));
-  const why = (w) => `${w.name}: ${w.reason.replace(/\.?$/, ".")}`;
-  if (primary.available) return `Hand-offs go to ${primary.name}.`;
-  if (fallback?.available)
-    return `Hand-offs go to ${fallback.name}. ${why(primary)}`;
-  return `No worker is available; chats will do their own work. ${[
-    primary,
-    fallback,
-  ]
-    .filter(Boolean)
-    .map(why)
-    .join(" ")}`;
-}
 
 function WorkerPicker({
   label,
@@ -66,7 +29,7 @@ function WorkerPicker({
   providers,
   onChange,
   providerIds = WORKER_PROVIDERS,
-  availability = standing,
+  availability = workerAvailability,
   showIds = false,
 }) {
   const offered = providers.filter((p) => providerIds.includes(p.id)),
@@ -322,17 +285,12 @@ export function ReviewerSettingsForm({ rules, providers, onSaved }) {
   );
 }
 
-export function RulesModal({ rules, providers, delegation, onSaved, onClose }) {
+export function RulesModal({ rules, providers, onSaved, onClose }) {
   const [instructions, setInstructions] = useState(rules.instructions),
     [review, setReview] = useState(() => reviewSettings(rules.review)),
     [consult, setConsult] = useState(rules.consult?.enabled ?? false),
-    [enabled, setEnabled] = useState(rules.delegate.enabled),
-    [primary, setPrimary] = useState(rules.delegate.workers[0] ?? null),
-    [fallback, setFallback] = useState(rules.delegate.workers[1] ?? null),
-    [actions, setActions] = useState(rules.delegate.actions),
     [saving, setSaving] = useState(false),
     [notice, setNotice] = useState(null);
-  const workers = [primary, primary && fallback].filter(Boolean);
   const save = async () => {
     setSaving(true);
     setNotice(null);
@@ -343,15 +301,6 @@ export function RulesModal({ rules, providers, delegation, onSaved, onClose }) {
           instructions,
           review,
           consult: { enabled: consult },
-          delegate: {
-            enabled: enabled && !!primary,
-            actions,
-            workers: workers.map(({ provider, model, effort }) => ({
-              provider,
-              model,
-              effort,
-            })),
-          },
         },
         "PUT",
       );
@@ -416,99 +365,6 @@ export function RulesModal({ rules, providers, delegation, onSaved, onClose }) {
             your first and latest messages, the question, summary and selected
             files or diff. It can search the repository. It cannot edit files or
             run commands.
-          </p>
-        </section>
-        <section className="connection">
-          <header>
-            <h3>Hand off work to a cheaper model</h3>
-            <label className="rule-toggle">
-              <input
-                type="checkbox"
-                aria-label="Hand off work to a cheaper model"
-                checked={enabled && !!primary}
-                disabled={!primary}
-                onChange={(e) => setEnabled(e.target.checked)}
-              />
-              {enabled && primary ? "On" : "Off"}
-            </label>
-          </header>
-          <p>
-            A chat can give the kinds of work ticked below to the worker model
-            instead of doing them on its own model. Harness decides each time:
-            it compares the cost of starting the worker, the worker&rsquo;s
-            tokens and the chat reading the result with the cost of the chat
-            doing the work, and uses the worker only when that is cheaper. No
-            model spends tokens on the estimate.
-          </p>
-          <WorkerPicker
-            label="Worker model"
-            empty="Choose a model"
-            worker={primary}
-            providers={providers}
-            onChange={(next) => {
-              setPrimary(next);
-              if (
-                !next ||
-                (fallback && workerKey(fallback) === workerKey(next))
-              )
-                setFallback(null);
-            }}
-          />
-          {primary && (
-            <WorkerPicker
-              label="Fallback worker"
-              empty="No fallback"
-              worker={fallback}
-              exclude={workerKey(primary)}
-              providers={providers}
-              onChange={setFallback}
-            />
-          )}
-          {primary && !fallback && (
-            <p className="muted small">
-              Add a fallback on the other provider so one usage limit cannot
-              stop both.
-            </p>
-          )}
-          <fieldset className="rule-actions">
-            <legend>What may be handed off</legend>
-            {ACTION_NAMES.map((name) => (
-              <label key={name}>
-                <input
-                  type="checkbox"
-                  checked={actions[name] !== false}
-                  onChange={(e) =>
-                    setActions({ ...actions, [name]: e.target.checked })
-                  }
-                />
-                {ACTIONS[name].label}
-              </label>
-            ))}
-          </fieldset>
-          <p className="rule-route" role="status">
-            {delegationRoute(enabled, workers, providers)}
-          </p>
-          {workers.map((worker) => {
-            const cost = delegation[workerKey(worker)];
-            return (
-              cost && (
-                <p className="muted small" key={workerKey(worker)}>
-                  {workerName(worker, providers)}: last {cost.count}{" "}
-                  {cost.count === 1 ? "hand-off" : "hand-offs"}, median{" "}
-                  {tokens(cost.median)} tokens, lowest {tokens(cost.min)}.
-                </p>
-              )
-            );
-          })}
-          <p className="muted small">
-            Costs are compared at list prices as of {PRICES_AS_OF}, and a model
-            without a known price is never used. Small jobs are never handed
-            off. An edit comes back as a diff for the chat to review, and a
-            command runs only after you approve it. Applies to Claude Code and
-            Codex chats; Cursor chats are not covered. A worker spends its own
-            provider&rsquo;s included usage, so a Codex chat with a Claude
-            worker uses Claude usage. When no worker can run, the chat does its
-            own work.
           </p>
         </section>
         {notice && (

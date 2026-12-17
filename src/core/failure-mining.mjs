@@ -3,11 +3,11 @@
 // signature, so thousands of them reach the one model pass as a few hundred
 // counted signatures with a few examples each.
 import { commandEvidence } from "./reliability.mjs";
-import { tokensOf } from "./delegation.mjs";
 import { harnessPrompt } from "./modes.mjs";
 import { DETECTORS } from "./failure-detectors.mjs";
 
 export { DETECTORS };
+const tokensOf = (chars) => Math.ceil(chars / 4);
 export const MAX_EXAMPLES = 3,
   MAX_SIGNATURES = 2000,
   // The owner's cap on material for one model pass, in tokens.

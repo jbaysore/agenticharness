@@ -30,13 +30,7 @@ import {
   memorySources,
   projectFolder,
 } from "./memory-web.mjs";
-import {
-  delegationInstructions,
-  planDelegation,
-  readRules,
-  standingInstructions,
-  workerName,
-} from "./rules.mjs";
+import { readRules, standingInstructions } from "./rules.mjs";
 import {
   ASK_DENY,
   ASK_INSTRUCTIONS,
@@ -61,10 +55,8 @@ import {
   prepareMessage,
   skillInstructions,
 } from "./skills.mjs";
-import { isDelegationTool } from "./delegation.mjs";
-import { Delegator } from "./delegator.mjs";
 import { Consultant, consultOffered, consultTool } from "./consult.mjs";
-import { COMMAND_SHELL, runCommand } from "./commands.mjs";
+import { runCommand } from "./commands.mjs";
 import { commandInstructions } from "./command-shells.mjs";
 import { executeCommand, prepareWatchedCommand } from "./command-tool.mjs";
 import { Reliability } from "./reliability-service.mjs";
@@ -1715,29 +1707,6 @@ export class Controller extends EventEmitter {
         },
         sources: peers.map((p) => p.source),
       });
-    // The user's standing rules. What cannot be handed off this turn is left
-    // out, and the turn says why rather than offering a tool that would fail.
-    // Ask mode may hand off a read or a search. An edit, a command, or a
-    // draft would change the project or prepare a commit, so the instructions
-    // leave them out and the host refuses them. The tools stay offered, so a
-    // native session keeps them after the mode changes.
-    if (automation && !automation.delegate) rules.delegate.enabled = false;
-    let plan = planDelegation(rules, this.providers, run, this.store);
-    if (chat.mode === "ask")
-      plan = {
-        ...plan,
-        actions: { ...plan.actions, edit: false, run: false, draft: false },
-      };
-    const delegator =
-      plan.tools.length &&
-      new Delegator({
-        controller: this,
-        run,
-        project,
-        plan,
-        signal: abort.signal,
-        approve: goal ? approve : null,
-      });
     // A second opinion from the other provider, when the user allows it.
     const consultant =
         offerConsult &&
@@ -1750,23 +1719,6 @@ export class Controller extends EventEmitter {
           signal: abort.signal,
         }),
       consultTools = consultant ? [consultTool] : [];
-    if (plan.note || plan.skipped.length)
-      this.event(chat.id, run.id, "work", {
-        kind: "delegation-fallback",
-        item: {
-          title: plan.workers.length
-            ? `Hand-offs go to ${workerName(plan.workers[0], this.providers)}`
-            : "Nothing is handed off this turn; this chat does its own work",
-          description: [
-            plan.note,
-            ...plan.skipped.map(
-              (s) => `${workerName(s.worker, this.providers)}: ${s.reason}`,
-            ),
-          ]
-            .filter(Boolean)
-            .join(" "),
-        },
-      });
     // The browser is offered only when it can start; a turn goes on without it.
     // Ask mode refuses page changes when they are called, below.
     const browserTools = !automation && this.browser
@@ -2135,7 +2087,6 @@ export class Controller extends EventEmitter {
       standingInstructions(rules),
       chat.mode === "goal" ? GOAL_INSTRUCTIONS : automation ? "" : MODE_SUGGESTION_INSTRUCTIONS,
       chat.mode === "goal" ? GOAL_PROGRESS_INSTRUCTIONS : "",
-      delegationInstructions(plan, this.providers, COMMAND_SHELL),
       chat.mode === "ask" ? ASK_INSTRUCTIONS : "",
     ]
       .filter(Boolean)
@@ -2178,7 +2129,7 @@ export class Controller extends EventEmitter {
     let promptAccepted = false;
     this.event(chat.id, run.id, "prompt-cache", {
       promptHash: delivery.promptHash,
-      toolsHash: toolFingerprint([...hostTools, ...plan.tools, ...consultTools, ...browserTools]),
+      toolsHash: toolFingerprint([...hostTools, ...consultTools, ...browserTools]),
       deliveredBlocks: delivery.deliveredBlocks,
       addendumBytes: Buffer.byteLength(delivery.addendum),
       independent: independentDeliveryEnabled(run.provider, this.store.setting("prompt-delivery-v2")),
@@ -2255,7 +2206,7 @@ export class Controller extends EventEmitter {
       instructions: delivery.instructions,
       addendum: [delivery.addendum, renameLine].filter(Boolean).join("\n\n"),
       firstTurn: messages.filter((m) => m.role === "user").length === 1,
-      tools: [...hostTools, ...plan.tools, ...consultTools, ...browserTools],
+      tools: [...hostTools, ...consultTools, ...browserTools],
       browser,
       signal: abort.signal,
       attachClose: (close) => {
@@ -2320,7 +2271,6 @@ export class Controller extends EventEmitter {
         if (automation) {
           const allowed = ["memory_read", "memory_search"];
           if (automation.access === "apply") allowed.push("memory_write");
-          if (automation.delegate) allowed.push(...plan.tools.map(t=>t.name));
           if (automation.followUp) allowed.push("pause_until", "yield_to_watch");
           if (!automation.memoryOnly) {
             allowed.push("history_read","history_search","workspace_activity","ask_user");
@@ -2372,13 +2322,6 @@ export class Controller extends EventEmitter {
           return consultant
             ? consultant.handle(input)
             : { error: "consult is not available in this chat." };
-        if (isDelegationTool(name))
-          return delegator
-            ? delegator.handle(name, input)
-            : {
-                error: "Nothing can be handed off this turn.",
-                instruction: "Do this yourself.",
-              };
         const result = historyCall(
           this.store,
           chat.id,

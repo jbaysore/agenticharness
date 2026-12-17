@@ -390,9 +390,9 @@ export async function inspectClaude(
     q.close();
   }
 }
-// The delegation tools' inputs, as the SDK wants them. The same tools reach
-// Codex through their JSON schemas in core/delegation.mjs.
-const delegationShapes = {
+// The consult tool's input, as the SDK wants it. Codex gets the same tool
+// through its JSON schema in core/consult.mjs.
+const consultShapes = {
   consult: {
     reason: z.enum(["stuck", "owner_asked"]),
     question: z.string(),
@@ -400,23 +400,6 @@ const delegationShapes = {
     tried: z.array(z.string()).optional(),
     paths: z.array(z.string()).optional(),
     include_diff: z.boolean().optional(),
-  },
-  delegate_read: {
-    paths: z.array(z.string()),
-    question: z.string(),
-    purpose: z.enum(["read", "extract", "triage", "summarise"]),
-  },
-  delegate_locate: { query: z.string() },
-  delegate_edit: {
-    path: z.string(),
-    instruction: z.string(),
-    lines: z.number().int(),
-    have_read: z.boolean().optional(),
-  },
-  delegate_run: { command: z.string(), want: z.string().optional() },
-  delegate_draft: {
-    kind: z.enum(["commit", "changelog"]),
-    staged: z.boolean().optional(),
   },
 };
 
@@ -681,14 +664,14 @@ export async function runClaude(
             }),
           ),
         ),
-      // Offered only on turns where the user's rules allow a hand-off.
+      // Offered only on turns where the user's rules allow a consult.
       ...(ctx.tools ?? [])
-        .filter((t) => delegationShapes[t.name])
+        .filter((t) => consultShapes[t.name])
         .map((t) =>
           tool(
             t.name,
             t.description,
-            delegationShapes[t.name],
+            consultShapes[t.name],
             async (args) => ({
               content: [
                 {

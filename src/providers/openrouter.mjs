@@ -296,7 +296,7 @@ export class OpenRouter extends EventEmitter {
         usage: true,
         historyTools: true,
       },
-      note: "Harness saves this agent's transcript. Goal mode, worker delegation, paid models and cross-model fallbacks are unavailable.",
+      note: "Harness saves this agent's transcript. Goal mode, paid models and cross-model fallbacks are unavailable.",
     };
   }
   assertResponseModel(requested, actual) {

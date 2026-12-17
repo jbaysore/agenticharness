@@ -451,57 +451,28 @@ test("agent rules are saved through the API, validated, and announced", async ()
     ];
     const initial = (await call("/api/state")).body;
     assert.equal(initial.rules.instructions, "");
-    assert.equal(initial.rules.delegate.enabled, false);
-    assert.deepEqual(initial.rules.delegate.workers, []);
-    assert.equal(initial.rules.delegate.actions.edit, true);
-    assert.deepEqual(initial.delegation, {});
+    assert.equal(initial.rules.consult.enabled, false);
     const announced = [];
     app.controller.on("event", (e) => announced.push(e.type));
     const rejected = await call(
       "/api/rules",
-      { delegate: { enabled: true, workers: [] } },
+      { instructions: "x".repeat(8001) },
       "PUT",
     );
     assert.equal(rejected.status, 400);
-    assert.match(rejected.body.error, /Choose a worker model/);
+    assert.match(rejected.body.error, /at most 8,000/);
     assert.deepEqual(announced, []);
     const saved = await call(
       "/api/rules",
-      {
-        instructions: "Keep answers short.",
-        delegate: {
-          enabled: true,
-          workers: [{ provider: "claude", model: "haiku" }],
-          actions: { draft: false },
-        },
-      },
+      { instructions: "Keep answers short.", consult: { enabled: true } },
       "PUT",
     );
     assert.equal(saved.status, 200);
     assert.deepEqual(announced, ["rules"]);
     const { rules } = (await call("/api/state")).body;
     assert.equal(rules.instructions, "Keep answers short.");
-    assert.deepEqual(rules.delegate.workers, [
-      {
-        provider: "claude",
-        model: "haiku",
-        effort: null,
-        name: "Claude Code · Haiku",
-        priced: true,
-        available: true,
-        reason: null,
-      },
-    ]);
-    assert.equal(rules.delegate.actions.draft, false);
-    assert.equal(rules.delegate.actions.run, true);
-    app.controller.providers[0].blockReason = "Out of usage.";
-    assert.deepEqual(
-      (await call("/api/state")).body.rules.delegate.workers.map((w) => [
-        w.available,
-        w.reason,
-      ]),
-      [[false, "Out of usage."]],
-    );
+    assert.equal(rules.consult.enabled, true);
+    assert.equal(Object.hasOwn(rules, "delegate"), false);
   } finally {
     await app.close();
     await rm(dir, { recursive: true, force: true });

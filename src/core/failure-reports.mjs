@@ -1,12 +1,13 @@
 // The failure report: on demand, the host mines a window of history for
 // failure moments (no model calls) and shows what one model pass would cost.
-// Only when the owner runs it does one low-cost worker group the signatures
+// Only when the owner runs it does the Auto-review agent group the signatures
 // into a taxonomy. A report never changes anything by itself.
 import { Worker } from "node:worker_threads";
 import { randomUUID } from "node:crypto";
 import { dirname } from "node:path";
 import { mineFailures, reportMaterial, taxonomy } from "./failure-mining.mjs";
-import { readRules, workerAvailability, workerName } from "./rules.mjs";
+import { cursorReviewer, reviewProviders } from "./review-policy.mjs";
+import { readRules } from "./rules.mjs";
 
 // The next report is due this long after the last finished one.
 export const REPORT_INTERVAL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -112,21 +113,21 @@ export class FailureReports {
       })),
     };
   }
-  // The first configured delegation worker that can run now.
+  // The Auto-review agent, or its fallback, that can run now.
   worker() {
     const providers = this.controller.providers ?? [],
-      workers = readRules(this.store).delegate.workers;
-    if (!workers.length)
-      return {
-        available: false,
-        reason: "No low-cost worker is set. Add one under Agent rules.",
-      };
-    const reasons = [];
-    for (const worker of workers) {
-      const { available, reason } = workerAvailability(worker, providers),
-        name = workerName(worker, providers);
-      if (available) return { ...worker, name, available: true, reason: null };
-      reasons.push(`${name}: ${reason}`);
+      { review } = readRules(this.store),
+      reasons = [];
+    for (const id of reviewProviders(review)) {
+      try {
+        return {
+          ...cursorReviewer(providers, review[id], id),
+          available: true,
+          reason: null,
+        };
+      } catch (error) {
+        reasons.push(error.message);
+      }
     }
     return { available: false, reason: reasons.join(" ") };
   }

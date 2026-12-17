@@ -14,7 +14,6 @@ import {
 import { WorkerUnavailable } from "../src/providers/workers.mjs";
 import { GOAL_RESUME_TEXT } from "../src/core/modes.mjs";
 
-const haiku = { provider: "claude", model: "haiku", effort: null };
 const providers = [
   {
     id: "claude",
@@ -386,7 +385,11 @@ test("a report previews for free, runs one worker pass, and advances its window"
   const store = new Store(":memory:");
   history(store);
   store.setting("agent-rules", {
-    delegate: { enabled: false, workers: [haiku] },
+    review: {
+      primaryProvider: "claude",
+      fallbackEnabled: false,
+      claude: { model: "haiku" },
+    },
   });
   const controller = new Controller(store, {});
   controller.providers = providers;
@@ -436,14 +439,14 @@ test("a report previews for free, runs one worker pass, and advances its window"
   store.close();
 });
 
-test("a report needs a configured worker before it runs", async () => {
+test("a report needs an available Auto-review agent before it runs", async () => {
   const store = new Store(":memory:");
   history(store);
   const controller = new Controller(store, {});
-  controller.providers = providers;
+  controller.providers = [{ ...providers[0], connected: false }];
   const draft = controller.failureReports.start();
   await controller.failureReports.active;
-  assert.throws(() => controller.failureReports.run(draft.id), /Agent rules/);
+  assert.throws(() => controller.failureReports.run(draft.id), /Connect/);
   await controller.close?.();
   store.close();
 });

@@ -211,7 +211,7 @@ Override. Ask permits reading/searching but no commands or project changes.
 Plan holds changes until **Confirm and build**. Default uses the usual command
 and file-edit permission review. Upstream references remain read-only. Existing
 Codex/Claude subscription integrations perform automatic permission reviews;
-OpenRouter cannot be selected as a reviewer or delegated worker.
+OpenRouter cannot be selected as a reviewer.
 
 Changing settings stops active OpenRouter turns and checks queued messages
 against the latest settings. A request already sent to OpenRouter cannot be
@@ -357,15 +357,15 @@ last lines of the command's output.
 
 The preview also shows how many tokens the grouping pass would read, with a cap
 of about 90,000; the least frequent signatures are left out first. **Run the
-grouping** sends that material once to the first available worker set in Agent
-rules (delegation does not need to be on). The worker groups the signatures
+grouping** sends that material once to the Auto-review agent set in **Reviewing
+agents**, or its fallback when the primary cannot run. It groups the signatures
 into causes and proposes a fix for each. Counts and example chat links come
 from the history, not from the model. A report changes nothing by itself.
 
 The first report covers all history. Each later one covers what came after the
 last finished report. The sidebar shows **Due** 30 days after the last one.
-Run manually or enable the **Failure report** automation. If the worker is
-out of usage, the preview stays and can be run again.
+Run manually or enable the **Failure report** automation. If the reviewing
+agent is out of usage, the preview stays and can be run again.
 
 ## Automations
 
@@ -418,10 +418,8 @@ Project jobs with Apply can opt into one automatic timer or CI follow-up.
 It resumes the same chat after confirmed suspension, counts as another
 start and checks limits again. No progress reviews or further wakes are
 allowed. The timeout applies to each active turn. A long wait can require
-Claude to rewrite context after its one-hour prompt cache expires. An
-owner can also allow the configured delegation workers for non-gardening
-Apply jobs. Those workers consume additional subscription usage. Both
-options default to off.
+Claude to rewrite context after its one-hour prompt cache expires. This
+option defaults to off.
 
 **Limits** controls the heartbeat, automatic starts (three per rolling day,
 ten per rolling week by default), host-local working hours and a remaining
@@ -464,7 +462,7 @@ reviewer choices apply to the next review, even during an active turn.
   complete. Plan reviews also offer **Different provider from the planner**.
   Existing model choices carry over to both review types; their settings can
   then be changed independently. Saving in Connections & usage preserves your
-  standing instructions and delegation rules.
+  standing instructions and consult rule.
 - **Ask the other provider for a second opinion** is off by default. When
   enabled, Claude can ask Codex and vice versa once per turn. Ask directly
   (for example, “Ask Codex about this fix”) or let the agent consult after
@@ -475,103 +473,10 @@ reviewer choices apply to the next review, even during an active turn.
   cannot run commands or edit files. Expand the chat card for the answer.
   Refusals leave the turn’s allowance intact. A usage stop ends the consult
   without a fallback. Failure reports show how the tool was used.
-- **Hand off work to a cheaper model** lets a chat give certain kinds of work to
-  a worker model you choose instead of doing them on its own model. Pick the
-  worker, optionally a fallback worker, tick the kinds of work you allow, and
-  switch the rule on. Nothing is selected until you choose.
-
-What can be handed off:
-
-| Kind of work                       | What the chat gets back                                                      |
-| ---------------------------------- | ---------------------------------------------------------------------------- |
-| Read a file for the relevant parts | The lines that answer its question, verbatim with line numbers               |
-| Extract facts into a list          | The values, each with its file and line                                      |
-| Sort items by relevance            | The items in order, with a reason for each                                   |
-| Summarise for orientation          | A short summary with file and line references                                |
-| Locate code or files               | Paths and line numbers                                                       |
-| One specified edit to one file     | The diff of what changed, to review                                          |
-| Run a command and report           | The exit code and the output, or its relevant lines verbatim when it is long |
-| Draft a commit or changelog        | Text written from the uncommitted diff, to review                            |
-
-Everything else stays on the chat's own model, and the agent is told so:
-anything that must be exhaustive or prove absence, changes across several files,
-configuration or infrastructure, new code or tests, multi-step terminal work,
-planning, debugging and final review.
-
-How the decision is made:
-
-- Harness decides on every call, so no model spends tokens estimating. It
-  compares the whole round trip (starting the worker, the worker's tokens, and
-  the chat's model reading and checking the result) with the chat's model doing
-  the work itself, and uses the worker only when that is at least a tenth cheaper.
-- The sizes come from things Harness can measure for free: the files named, the
-  command's output, the diff. What a worker costs comes from what that worker
-  actually used on its recent runs of the same kind of work; until it has run,
-  fixed starting figures are used.
-- Tokens are weighed at list prices, so a token on a cheap model counts for less
-  than one on an expensive model. The prices are a dated table in
-  `src/core/prices.mjs`. A model with no price in that table is never compared,
-  so nothing is handed to it or away from it.
-- A job under about 2,000 tokens is never handed off. The saving would be a
-  fraction of a cent and not worth the wait.
-- When the worker is not cheaper, Harness does the plain part itself with no
-  model: it returns the file text, the command output, or the lines an exact
-  search for a name finds. An edit or draft that would not pay is declined and
-  the chat does it.
-- A kind of work that can never pay for a given pair of models is not offered
-  to that chat at all. For example, with a worker only four times cheaper than
-  the chat's model, drafts and small edits are left out.
-- Each hand-off appears in the Work log with the worker, its tokens and its cost
-  as a share of the estimate for the chat's own model. So does each job Harness
-  did itself.
-
-What a worker may do:
-
-- A worker can be on a different provider from the chat. Harness runs it itself,
-  so this does not depend on either provider's own subagents.
-- For reading, extracting, sorting, summarising, command output and drafts, the
-  worker is given the material and has no tools at all.
-- A locating worker can search, list and read files in the project and nothing
-  else.
-- An editing worker may change the one file it was given and nothing else. If it
-  fails part-way, Harness puts the file back as it was.
-- A command runs only after you approve it, in PowerShell, with a ten-minute
-  limit. Harness runs it; the worker only ever sees its output.
-- A worker spends its own provider's included usage and passes the same
-  subscription checks as a chat turn. A Codex chat with a Claude worker
-  therefore spends Claude usage.
-- Claude Code and Codex chats are covered. Cursor chats are not, and a Cursor
-  model cannot be a worker. A chat already running on the worker model does its
-  own work.
-
-When a worker cannot run:
-
-- If the worker's provider is out of usage, signed out or blocked when a turn
-  starts, the turn uses the fallback worker. If neither can run, the chat is not
-  offered the tools for that turn and does its own work.
-- A limit reached during a turn is caught when the worker checks its own usage.
-  That worker is skipped for the rest of the turn, the next one is tried, and
-  provider status is refreshed.
-- A worker that takes longer than five minutes or fails for another reason also
-  gives way to the next one. A chat never fails because its worker could not run.
-- The settings screen shows each worker's current status and one line saying
-  where a hand-off would go right now. Every fallback is written to the Work log
-  with the provider's reason.
-
-Limits to keep in mind:
-
-- The comparison counts parent-held input twice: once for this turn and once
-  for a later turn that re-reads it. That applies to a file the chat would read,
-  an unread file before an edit, the fixed search assumption, and the worker's
-  answer that stays in the chat. A job under about 2,000 tokens is still never
-  handed off.
-- What a search would cost the chat's own model cannot be measured beforehand,
-  so locating uses a fixed assumption of about 6,000 tokens, counted twice.
-- A worker's answer can be wrong or incomplete. That is why exhaustive and
-  absence questions are kept on the chat's model, edits come back as a diff, and
-  the agent is told that "not found" is not proof.
-- The fallback covers the worker's provider only. A chat whose own provider is
-  out of usage still cannot run.
+- **Subagents.** Harness has no hand-off tools of its own. Claude Code, Codex
+  and Cursor keep their native subagents, but every agent is told to start one
+  only when you ask for it, and otherwise to ask first. Scheduled automations
+  never start subagents.
 
 ## Sign-in and subscription boundaries
 

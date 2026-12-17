@@ -20,9 +20,9 @@ The complete product is not finished at the first working provider milestone.
    chats side by side, per-chat status in the sidebar, rename/archive, and an
    automatic shared-workspace notice to agents. Verified with a simulated provider only.
 8. **Agent rules (built; not yet run against real providers).** Standing instructions for
-   every agent, and a rule that hands read-only searches to a cheaper worker model
-   the user picks, across providers, with a fallback when a worker's provider is
-   out of usage. Verified with simulated providers and workers only.
+   every agent, reviewing agents and the consult rule. A cost-based rule that
+   handed work to a cheaper worker model was removed on 2026-12-17: it was called
+   once in two months. Agents start subagents only when the user asks.
 9. **Skills (built; not yet run against real providers).** Named instructions
    created in the app and invoked with a slash command in a message. The full
    text is included in the instructions Codex, Claude Code and Cursor already
@@ -50,16 +50,11 @@ The complete product is not finished at the first working provider milestone.
   began before this, or whose project folder is not the top of a Git repository
   on a branch, keeps the shared folder, where the notice and commit rules are
   still advisory.
-- Delegated work runs in the host, not in a provider's own subagents. Built-in
-  subagents cannot leave their provider and their model is not always settable,
-  so Harness offers its own `delegate_task` tool and runs a read-only worker on
-  the chosen model. That makes cross-provider workers, a visible token count and
-  a fallback possible.
-- The host, not the agent, decides whether a hand-off is cheaper. The agent calls
-  a structured tool for one of eight kinds of work; the host measures the size of
-  the job for free, compares the whole round trip at list prices with the chat's
-  own model doing it, and either starts a worker or does the plain part itself.
-  This keeps the estimate from costing tokens and makes it the same every time.
+- Harness offers no hand-off tools. Host-run worker delegation was removed
+  because agents almost never called it: Claude saw the tools only through
+  ToolSearch, stale list prices hid them from Codex chats, and starting a worker
+  session cost about 40K tokens. Agents use their provider's own subagents, and
+  only when the user asks for them.
 - The host already ran one turn per chat. The browser holds open chats in a map
   fed by one event stream, so any pane can show any chat without a second stream.
 - All changes are committed and pushed directly to main, per AGENTS.md.

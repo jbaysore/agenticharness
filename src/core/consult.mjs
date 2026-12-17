@@ -3,10 +3,9 @@
 // situations only, and the host enforces them rather than trusting the agent:
 // the agent is stuck after two different approaches failed, or the user asked
 // for it. One call per turn; a refused call does not use it up.
-import { collectFiles, MAX_MATERIAL, numbered } from "./delegator.mjs";
-import { tokensOf } from "./delegation.mjs";
+import { glob } from "node:fs/promises";
 import { harnessPrompt } from "./modes.mjs";
-import { git } from "./repository.mjs";
+import { git, readRepositoryFile, relativePath } from "./repository.mjs";
 import { cursorReviewer } from "./review-policy.mjs";
 import { readRules } from "./rules.mjs";
 
@@ -17,7 +16,56 @@ const MAX_FILES = 20,
   MAX_TRIED = 6,
   MAX_DIFF = 120_000,
   MAX_ANSWER = 16_000,
-  MAX_REQUEST = 4000;
+  MAX_REQUEST = 4000,
+  // Files a glob may match before it must be narrowed.
+  MAX_MATCHES = 40,
+  // About 90,000 tokens: under the size at which small-model prices step up.
+  MAX_MATERIAL = 360_000;
+const tokensOf = (chars) => Math.ceil(chars / 4),
+  count = (n) => n.toLocaleString("en-US");
+const numbered = (text) =>
+  text
+    .split("\n")
+    .map((line, i) => `${i + 1}\t${line}`)
+    .join("\n");
+
+// Files named by path or glob, inside the project, as text.
+async function collectFiles(root, paths, limit = MAX_MATERIAL) {
+  if (!Array.isArray(paths) || !paths.length || paths.length > 20)
+    throw new Error("Give between 1 and 20 paths or globs.");
+  const names = new Map();
+  for (const entry of paths) {
+    const path = relativePath(root, String(entry)).replaceAll("\\", "/");
+    if (!/[*?[{]/.test(path)) names.set(path, true);
+    else
+      for await (const match of glob(path, { cwd: root })) {
+        const name = match.replaceAll("\\", "/");
+        if (/(^|\/)(node_modules|\.git)(\/|$)/.test(name)) continue;
+        if (!names.has(name)) names.set(name, false);
+        if (names.size > MAX_MATCHES) break;
+      }
+  }
+  if (names.size > MAX_MATCHES)
+    throw new Error(`More than ${MAX_MATCHES} files match; narrow the paths.`);
+  const files = [];
+  let size = 0;
+  for (const [path, named] of names) {
+    try {
+      const { content } = await readRepositoryFile(root, path);
+      files.push({ path, text: content });
+      size += content.length;
+    } catch (error) {
+      // A glob can match folders and binaries; a file named outright must exist.
+      if (named) throw new Error(`${path}: ${error.message}`);
+    }
+  }
+  if (!files.length) throw new Error("No readable text file matches.");
+  if (size > limit)
+    throw new Error(
+      `Those files hold about ${count(tokensOf(size))} tokens together. Narrow the paths.`,
+    );
+  return files;
+}
 // The user's own words asking for another model's view.
 const OWNER_ASK =
   /\b(?:second opinion please|consult (?:with |the )?(?:codex|claude|gpt|other (?:provider|model|agent))|use (?:the )?consult\b|(?:get|want|need|seek|ask for|give me|have) (?:a )?second opinion|ask (?:codex|claude|gpt|the other (?:provider|model|agent))|(?:codex|claude)(?:'s)? (?:opinion|view|take))\b/i;
