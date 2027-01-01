@@ -2507,8 +2507,18 @@ export class Controller extends EventEmitter {
     if (usageStopReason && !abort.signal.aborted) {
       status = "failed";
       error = usageStopReason;
-      this.store.setUsageStop(chat.id, usageStopReason, run.id);
+      const stopped = this.store.setUsageStop(chat.id, usageStopReason, run.id);
       this.usageStopObservedAt.set(run.provider, Date.now());
+      // A Goal waits for the reset on its own, so it keeps cycling through
+      // usage windows. An automatic resume rejected before any work leaves the
+      // notice for the owner instead of looping on misleading quota telemetry.
+      if (
+        stopped?.mode === "goal" && supportsUsageResetResume(run.provider) &&
+        (sawWork || !active?.resumeAfterUsageReset)
+      )
+        try {
+          this.store.armUsageResume(chat.id);
+        } catch {}
       this.scheduleProviderRefresh();
     }
     if (active?.watchYield && !parked) {

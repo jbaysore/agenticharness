@@ -1999,3 +1999,57 @@ test("a Goal resumes its saved objective on the same provider after usage resets
     store.close();
   }
 });
+
+test("a Goal waits for each usage reset on its own", async () => {
+  const store = new Store(":memory:"),
+    controller = new Controller(store, {});
+  const reason = "You’ve hit your usage limit. Try again at 6:15 PM.";
+  controller.providers = [{
+    id: "codex",
+    name: "Codex",
+    connected: true,
+    models: [{ id: "m", efforts: [] }],
+  }];
+  const chat = store.createConversation({
+    projectId: store.addProject("goal-cycle", process.cwd()).id,
+    provider: "codex",
+    model: "m",
+    mode: "goal",
+  });
+  let turns = 0, works = true;
+  controller.runners.codex = async (ctx) => {
+    turns += 1;
+    if (works) {
+      ctx.emit("nativeTurn", { id: `cycle-${turns}` });
+      ctx.emit("text", { nativeId: `cycle-reply-${turns}`, text: "Working." });
+    }
+    return { status: "failed", error: reason };
+  };
+  const reset = async () => {
+    controller.providers[0].usage = { authoritative: true, readingStartedAt: Date.now() + 1 };
+    controller.resumeUsageWaits();
+    await controller.active.get(chat.id).task;
+  };
+  try {
+    controller.send(chat.id, {
+      actionId: "goal-cycle-start",
+      text: "Ship the parser",
+      provider: "codex",
+      model: "m",
+    });
+    await controller.active.get(chat.id).task;
+    assert.ok(store.conversation(chat.id).usage_resume_at);
+    await reset();
+    assert.equal(turns, 2);
+    assert.ok(store.conversation(chat.id).usage_resume_at);
+    // A resume rejected before any work stops waiting for the owner.
+    works = false;
+    await reset();
+    assert.equal(turns, 3);
+    assert.ok(store.conversation(chat.id).usage_stopped_at);
+    assert.equal(store.conversation(chat.id).usage_resume_at, null);
+  } finally {
+    await controller.close();
+    store.close();
+  }
+});
